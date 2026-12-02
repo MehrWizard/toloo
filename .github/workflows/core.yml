@@ -53,13 +53,25 @@ jobs:
         run: ./wasm/build.sh
       - name: Smoke-test generated package
         run: node wasm/test-package.mjs
+      - name: Check SIMD wasm build
+        run: RUSTFLAGS='-C target-feature=+simd128' cargo check -p toloo-wasm --target wasm32-unknown-unknown --features simd
       - name: Install web dependencies
         working-directory: web
         run: npm ci
       - name: Test web client
         working-directory: web
         run: npm test
-      - name: Build web client
+      - name: Build CLI for browser E2E
+        run: cargo build -p toloo-cli
+      - name: Build HTTP web client for E2E
+        working-directory: web
+        env:
+          TOLOO_WEB_CSP_INSECURE: "1"
+        run: npm run build
+      - name: Browser E2E against a local relay
+        working-directory: web
+        run: npm run test:e2e
+      - name: Rebuild production web client
         working-directory: web
         run: npm run build
       - uses: actions/upload-artifact@v4

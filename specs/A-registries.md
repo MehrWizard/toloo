@@ -84,7 +84,8 @@ envelopes (see [10] Endpoints):
 | `node.peers` | Discovery request | Request known peer metadata |
 | `node.rooms` | Discovery request | Request public room metadata |
 | `system.fetch` | Utility request | Request datums by datum_id |
-| `blob.fetch` | Blob request | Fetch blob binary by content hash |
+| `blob.fetch` | Blob request | Fetch piece binary or list available pieces |
+| `blob.push` | Blob upload | Signed metadata for one binary piece upload |
 | `room.summary` | Discovery request | Request lightweight room status |
 | `room.summary.result` | Discovery result | Room status summary datum |
 
@@ -343,10 +344,12 @@ Plaintext content (inside `encrypted`): `{"body": "...", "blobs": []}`
 | `encrypted` | string | Yes | Base64url-encoded ciphertext |
 
 Plaintext content (inside `encrypted`):
-`{"hash": "...", "size": ..., "piece_size": ..., "pieces": [...], "mime": "...", "name": "...", "blob_key": "..."}`
+`{"hash": "...", "size": ..., "piece_size": ..., "pieces": [...], "plain_size": ..., "mime": "...", "name": "...", "blob_key": "..."}`
 
-`blob_key` is a symmetric key for decrypting the blob pieces. Each piece
-is encrypted before transfer; the receiver decrypts after hash verification.
+`blob_key` is a 32-byte ChaCha20-Poly1305 key. Pieces are ciphertexts;
+piece `i` uses a nonce derived from `SHA-256(blob_key || u64_le(i))`.
+`size`/`pieces`/`piece_size` describe ciphertext, while `plain_size` is the
+original file size. See [6#private-blob](6-events.md#privateblob).
 
 ### A.6.19. private.read
 
@@ -383,9 +386,20 @@ Each entry in `channels`:
 |--------------|------|----------|-------------|
 | `hash` | string | Yes | SHA-256 hex hash (64 chars) — blob hash or piece hash |
 
-When `hash` matches a blob hash, the responder returns all locally
-available pieces. When it matches a single piece hash, the responder
-returns that piece only. See [10#piece-level-fetching].
+When `hash` matches a piece hash, the responder returns that piece as one
+binary frame. When it matches a blob hash, the responder returns a JSON
+list of locally available pieces (index, hash, size). See
+[10#piece-level-fetching].
+
+### A.6.23. blob.push
+
+| Field in `c` | Type | Required | Description |
+|--------------|------|----------|-------------|
+| `manifest` | object | Yes | Blob manifest: `hash`, `size`, `piece_size`, `pieces[]` |
+| `piece_index` | integer | Yes | Index of the uploaded piece in `pieces[]` |
+
+The signed envelope is embedded in a `0x02` binary upload frame together
+with the piece hash and data. See [10#blob-upload].
 
 ## A.7. Reserved Channel Numbers
 
@@ -506,7 +520,9 @@ Version format: `<major>.<minor>`
 | Constant | Value | Unit | Description |
 |----------|-------|------|-------------|
 | Frame type: JSON | `0x00` | byte | JSON envelope or error frame |
-| Frame type: Binary | `0x01` | byte | Binary blob frame (32-byte hash prefix + data) |
+| Frame type: Binary piece | `0x01` | byte | Blob piece frame (32-byte hash prefix + data) |
+| Frame type: Blob upload | `0x02` | byte | Signed upload frame (`u32` metadata length + envelope + `0x01` piece frame) |
+| Max blob.push metadata | 16384 | bytes | Embedded signed upload envelope limit |
 | Max message body | 4096 | characters | Text message limit |
 | Binary frame hash prefix | 32 | bytes | SHA-256 piece hash at start of binary frame data |
 | Default piece size | 262144 | bytes | 256 KiB per piece (RECOMMENDED) |

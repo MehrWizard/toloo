@@ -1,11 +1,12 @@
-//! Cross-protocol benchmarks: Toloo vs Signal (libsignal), Matrix (ruma +
-//! vodozemac Olm), and Nostr (secp256k1 Schnorr + NIP-44).
+//! Cross-protocol benchmarks: Toloo vs IRC/XMPP wire serialization, Signal
+//! (libsignal), Matrix (ruma + vodozemac Olm), Nostr (secp256k1 Schnorr +
+//! NIP-44), and OpenMLS for room commits.
 //!
 //! All libraries receive the same ~2 KB message body as the relay-side
 //! `canonical/encode/medium` benchmark. Setup work (key generation, X3DH,
-//! Olm sessions, signing for decrypt inputs) is untimed via `iter_batched`.
-//! libsignal stores are `?Send`, so everything runs on one current-thread
-//! Tokio runtime.
+//! Olm sessions, MLS group state, signing for decrypt inputs) is untimed via
+//! `iter_batched`. libsignal stores are `?Send`, so everything runs on one
+//! current-thread Tokio runtime.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -13,9 +14,14 @@ use std::time::Duration;
 use criterion::{black_box, criterion_group, criterion_main, BatchSize, Criterion};
 use ed25519_dalek::{Signer, SigningKey};
 use libsignal_protocol_syft::SignalMessage;
-use toloo_bench::adapters::{matrix, nostr, signal};
+use toloo_bench::adapters::{irc, matrix, mls, nostr, signal, xmpp};
 use toloo_bench::{body, payload_json};
 use toloo_lib::crypto::x25519_generate;
+use toloo_lib::envelope::{verify_chain_uncached, wrap_commit};
+use toloo_lib::events::make_room_message;
+use toloo_lib::vectors::{
+    mk_node, mk_room, ARTA_ENC_SEED_HEX, ARTA_SIG_SEED_HEX, ROOM_SIG_SEED_HEX,
+};
 use toloo_lib::{base64url, private};
 
 fn rt() -> &'static tokio::runtime::Runtime {
@@ -41,6 +47,14 @@ fn canonical_benches(c: &mut Criterion) {
     let nostr_event = nostr_pair.build_signed(&body()).expect("nostr sign");
     group.bench_function("nostr", |b| {
         b.iter(|| nostr::NostrPair::event_json(black_box(&nostr_event)).expect("nostr json"))
+    });
+
+    let irc_message = irc::build(&body()).expect("irc build");
+    group.bench_function("irc", |b| b.iter(|| irc::encode(black_box(&irc_message))));
+
+    let xmpp_stanza = xmpp::build(&body());
+    group.bench_function("xmpp", |b| {
+        b.iter(|| xmpp::encode(black_box(&xmpp_stanza)).expect("xmpp serialize"))
     });
 
     group.finish();
@@ -103,6 +117,16 @@ fn parse_benches(c: &mut Criterion) {
         b.iter(|| SignalMessage::try_from(black_box(signal_bytes.as_slice())).expect("parse"))
     });
 
+    let irc_line = irc::encode(&irc::build(&body()).expect("irc build"));
+    group.bench_function("irc", |b| {
+        b.iter(|| irc::parse(black_box(&irc_line)).expect("irc parse"))
+    });
+
+    let xmpp_xml = xmpp::encode(&xmpp::build(&body())).expect("xmpp serialize");
+    group.bench_function("xmpp", |b| {
+        b.iter(|| xmpp::parse(black_box(&xmpp_xml)).expect("xmpp parse"))
+    });
+
     group.finish();
 }
 
@@ -128,6 +152,12 @@ fn build_benches(c: &mut Criterion) {
         b.iter(|| nostr_pair.build_signed(black_box(&payload)).expect("sign"))
     });
 
+    group.bench_function("irc", |b| {
+        b.iter(|| irc::build(black_box(&payload)).expect("irc build"))
+    });
+
+    group.bench_function("xmpp", |b| b.iter(|| xmpp::build(black_box(&payload))));
+
     group.finish();
 }
 
@@ -145,6 +175,55 @@ fn crypto_benches(c: &mut Criterion) {
                 .verify_strict(black_box(message.as_bytes()), black_box(&signature))
                 .is_ok()
         })
+    });
+
+    group.finish();
+}
+
+/// Room commits: Toloo commit wrapping/verification vs OpenMLS add-member
+/// commit creation and merge.
+fn mls_benches(c: &mut Criterion) {
+    let mut group = c.benchmark_group("protocol_mls");
+    group.sample_size(10);
+    group.measurement_time(Duration::from_secs(5));
+
+    let node = mk_node(ARTA_SIG_SEED_HEX, ARTA_ENC_SEED_HEX);
+    let room = mk_room(ROOM_SIG_SEED_HEX);
+    let inner =
+        make_room_message(&node, &room.sig.pub_key, 1, &body(), vec![]).expect("room message");
+
+    let inner_ts = inner.d.ts;
+    let mut tc = inner_ts;
+    group.bench_function("toloo_commit", |b| {
+        b.iter(|| {
+            tc += 1;
+            wrap_commit(black_box(inner.clone()), black_box(&room), tc).expect("toloo commit")
+        })
+    });
+
+    let commit = wrap_commit(inner, &room, inner_ts + 1).expect("toloo commit");
+    group.bench_function("toloo_verify_commit", |b| {
+        b.iter(|| verify_chain_uncached(black_box(&commit)))
+    });
+
+    group.bench_function("openmls_add_member", |b| {
+        b.iter_batched(
+            || mls::MlsCommitSetup::new().expect("mls setup"),
+            |mut setup| setup.stage_add_member().expect("mls add member"),
+            BatchSize::SmallInput,
+        )
+    });
+
+    group.bench_function("openmls_merge_commit", |b| {
+        b.iter_batched(
+            || {
+                let mut setup = mls::MlsCommitSetup::new().expect("mls setup");
+                setup.stage_add_member().expect("mls add member");
+                setup
+            },
+            |mut setup| setup.merge().expect("mls merge"),
+            BatchSize::SmallInput,
+        )
     });
 
     group.finish();
@@ -358,6 +437,7 @@ criterion_group!(
     parse_benches,
     build_benches,
     crypto_benches,
+    mls_benches,
     private_benches
 );
 criterion_main!(benches);

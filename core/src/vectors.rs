@@ -15,7 +15,9 @@ use crate::crypto::{
 use crate::envelope::{sign_envelope, wrap_commit};
 use crate::ids::{datum_id, eid};
 use crate::pow::find_pow_nonce;
-use crate::private::encrypt_private_with_eph;
+use crate::private::{
+    derive_pair_key, encrypt_private_v2_with_key_and_salt, encrypt_private_with_eph,
+};
 use crate::types::{DatumBody, Envelope, Keypair, LocalNode, LocalRoom};
 
 // ---- Test identity seeds ----
@@ -45,6 +47,8 @@ pub const RELAY_ENC_SEED_HEX: &str =
 
 pub const EPH_PRIV_SEED_HEX: &str =
     "1111111111111111111111111111111111111111111111111111111111111111";
+
+pub const V2_SALT_HEX: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 
 // ---- Helpers ----
 
@@ -138,6 +142,20 @@ pub struct VectorSet {
     pub e7_key_hex: String,
     pub e7_nonce_hex: String,
     pub e7_ciphertext_b64: String,
+
+    // §E.7 v2 private message encryption
+    pub e7_v2_shared_hex: String,
+    pub e7_v2_pair_key_hex: String,
+    pub e7_v2_salt_hex: String,
+    pub e7_v2_salt_b64: String,
+    pub e7_v2_salt_hash_hex: String,
+    pub e7_v2_okm_hex: String,
+    pub e7_v2_key_hex: String,
+    pub e7_v2_nonce_hex: String,
+    pub e7_v2_plaintext_hex: String,
+    pub e7_v2_ciphertext_hex: String,
+    pub e7_v2_ciphertext_b64: String,
+    pub e7_v2_envelope: Envelope,
 
     // §E.9 PoW
     pub e9_winning_nonce: u64,
@@ -251,6 +269,53 @@ impl VectorSet {
         )?;
         let e7_ciphertext_b64 = cipher.encrypted.clone();
 
+        // ---- §E.7 v2 private message encryption ----
+        let v2_salt_bytes: [u8; 32] = hex_to_bytes(V2_SALT_HEX).try_into().unwrap();
+        let arta_enc_pub_bytes = base64url::decode(&arta.enc.pub_key)?;
+        let v2_shared =
+            x25519_shared_secret(&hex_to_bytes(ARTA_ENC_SEED_HEX), &babak_enc_pub_bytes)?;
+        let e7_v2_shared_hex = crate::hex::encode(&v2_shared);
+        let v2_pair_key = derive_pair_key(&arta.enc.priv_key, &babak.enc.pub_key)?;
+        let e7_v2_pair_key_hex = crate::hex::encode(v2_pair_key);
+        let v2_salt_hash = sha256(
+            &[
+                arta_enc_pub_bytes.as_slice(),
+                babak_enc_pub_bytes.as_slice(),
+                v2_salt_bytes.as_slice(),
+            ]
+            .concat(),
+        );
+        let e7_v2_salt_hash_hex = crate::hex::encode(v2_salt_hash);
+        let v2_okm = hkdf_sha256(&v2_pair_key, &v2_salt_hash, b"toloo-private-v2", 44);
+        let e7_v2_okm_hex = crate::hex::encode(&v2_okm);
+        let e7_v2_key_hex = crate::hex::encode(&v2_okm[0..32]);
+        let e7_v2_nonce_hex = crate::hex::encode(&v2_okm[32..44]);
+        let v2_content = json!({"body": "Hello Bob (v2)"});
+        let v2_plaintext = canonical_bytes(&v2_content)?;
+        let e7_v2_plaintext_hex = crate::hex::encode(&v2_plaintext);
+        let v2_cipher = encrypt_private_v2_with_key_and_salt(
+            &v2_content,
+            &arta.enc.pub_key,
+            &babak.enc.pub_key,
+            &v2_pair_key,
+            &v2_salt_bytes,
+        )?;
+        let e7_v2_ciphertext_hex = crate::hex::encode(&base64url::decode(&v2_cipher.encrypted)?);
+        let e7_v2_ciphertext_b64 = v2_cipher.encrypted.clone();
+        let e7_v2_envelope = sign_envelope(
+            DatumBody {
+                n: arta.sig.pub_key.clone(),
+                v: "0.2".into(),
+                t: "private.message".into(),
+                ts: 1710000600000,
+                to: Some(babak.sig.pub_key.clone()),
+                c: Some(v2_cipher.to_content()),
+                ..DatumBody::default()
+            },
+            &arta.sig.priv_key,
+        )?;
+        crate::events::validate_event_content(&e7_v2_envelope)?;
+
         // ---- §E.9 PoW ----
         let mut pow_d = DatumBody {
             n: arta.sig.pub_key.clone(),
@@ -313,6 +378,18 @@ impl VectorSet {
             e7_key_hex,
             e7_nonce_hex,
             e7_ciphertext_b64,
+            e7_v2_shared_hex,
+            e7_v2_pair_key_hex,
+            e7_v2_salt_hex: V2_SALT_HEX.to_owned(),
+            e7_v2_salt_b64: base64url::encode(&v2_salt_bytes),
+            e7_v2_salt_hash_hex,
+            e7_v2_okm_hex,
+            e7_v2_key_hex,
+            e7_v2_nonce_hex,
+            e7_v2_plaintext_hex,
+            e7_v2_ciphertext_hex,
+            e7_v2_ciphertext_b64,
+            e7_v2_envelope,
             e9_winning_nonce,
             e9_winning_hash_hex,
             e13_cases,

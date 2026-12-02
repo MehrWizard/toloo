@@ -151,7 +151,7 @@ jobs:
             ab-baseline-results.txt
 
   # ────────────────────────────────────────────────────────────────────
-  # Cross-protocol comparison (Signal, Matrix, Nostr) — Linux x86 only.
+  # Cross-protocol comparison (IRC, XMPP, Signal, Matrix, Nostr, MLS) — Linux x86 only.
   # Heavy/AGPL libraries stay in toloo-bench behind a feature.
   # ────────────────────────────────────────────────────────────────────
   bench-protocols:

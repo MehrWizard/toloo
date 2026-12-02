@@ -41,11 +41,25 @@ export function downloadText(
     filename: string,
     type = "application/json",
 ): void {
-    const blob = new Blob([text], { type });
+    downloadBytes(new TextEncoder().encode(text), filename, type);
+}
+
+export function downloadBytes(
+    bytes: Uint8Array,
+    filename: string,
+    type = "application/octet-stream",
+): void {
+    const blob = new Blob([bytes as BlobPart], { type });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = filename;
     anchor.click();
-    URL.revokeObjectURL(url);
+    globalThis.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export function formatBytes(bytes: number): string {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+    return `${bytes} B`;
 }

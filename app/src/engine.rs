@@ -1,37 +1,122 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use toloo_lib::base64url;
+use toloo_lib::blob;
 use toloo_lib::crypto::{
     ed25519_generate, ed25519_pub_from_seed, x25519_generate, x25519_pub_from_seed,
 };
 use toloo_lib::discovery;
-use toloo_lib::envelope::{depth, innermost, wrap_commit};
+use toloo_lib::envelope::{depth, innermost, wrap_commit, wrap_private_ack};
 use toloo_lib::events::{
+    make_private_blob_with_pair_key, make_private_message_with_pair_key, make_room_blob,
     make_room_create, make_room_delete, make_room_flag, make_room_join, make_room_leave,
-    make_room_message, make_room_update, make_side_attestation,
+    make_room_message, make_room_update, make_side_attestation, BlobManifest,
 };
 use toloo_lib::ids::eid;
 use toloo_lib::keystore::{self, EncryptedKey};
 use toloo_lib::pool::{Pool, PoolConfig, RoomClass};
-use toloo_lib::transport::client::{pool_exchange, PoolExchangeConfig, TlsVerify, WantRoom};
+use toloo_lib::private::{decrypt_private_v2_with_key, PairKeyCache, PrivateCiphertextV2};
+use toloo_lib::transport::client::{
+    blob_download_many, blob_upload_many, pool_exchange, BlobTransferControl, PoolExchangeConfig,
+    Socks5Proxy, TlsVerify, WantRoom,
+};
 use toloo_lib::transport::server::{run_relay, EndpointConfig, RelayConfig, RelayMetrics};
 use toloo_lib::types::{Envelope, Keypair, LocalNode, LocalRoom};
+
+use crate::platform;
+use crate::pool_lock::PoolLock;
+use crate::relay_host::RelayHostConfig;
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(10);
 const BACKGROUND_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 const RETENTION_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_VISIBLE_MESSAGES: usize = 300;
+const ROOM_WINDOW_LIMIT: usize = 8;
+const ATTACHMENT_PIECE_SIZE: usize = 256 * 1024;
+
+#[derive(Clone, Default)]
+pub struct TransferSnapshot {
+    pub active: bool,
+    pub label: String,
+    pub done: usize,
+    pub total: usize,
+}
+
+static TRANSFER_STATE: Mutex<TransferSnapshot> = Mutex::new(TransferSnapshot {
+    active: false,
+    label: String::new(),
+    done: 0,
+    total: 0,
+});
+static TRANSFER_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+pub fn transfer_snapshot() -> TransferSnapshot {
+    TRANSFER_STATE
+        .lock()
+        .map(|state| state.clone())
+        .unwrap_or_default()
+}
+
+pub fn cancel_transfer() {
+    if let Ok(slot) = TRANSFER_CANCEL.lock() {
+        if let Some(cancel) = slot.as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+    if let Ok(mut state) = TRANSFER_STATE.lock() {
+        if state.active {
+            state.label = "Cancelling transfer…".to_owned();
+        }
+    }
+}
+
+fn begin_transfer(label: &str) -> Arc<AtomicBool> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut slot) = TRANSFER_CANCEL.lock() {
+        *slot = Some(Arc::clone(&cancel));
+    }
+    if let Ok(mut state) = TRANSFER_STATE.lock() {
+        state.active = true;
+        state.label = label.to_owned();
+        state.done = 0;
+        state.total = 0;
+    }
+    cancel
+}
+
+fn update_transfer(done: usize, total: usize) {
+    if let Ok(mut state) = TRANSFER_STATE.lock() {
+        state.done = done;
+        state.total = total;
+    }
+}
+
+fn end_transfer() {
+    if let Ok(mut slot) = TRANSFER_CANCEL.lock() {
+        *slot = None;
+    }
+    if let Ok(mut state) = TRANSFER_STATE.lock() {
+        state.active = false;
+        state.done = 0;
+        state.total = 0;
+    }
+}
+
+fn transfer_cancelled(error: &anyhow::Error) -> bool {
+    error.to_string().contains("transfer cancelled")
+}
 
 #[cfg(target_os = "android")]
-fn native_pool_config() -> PoolConfig {
+pub(crate) fn native_pool_config() -> PoolConfig {
     // Keep the Galaxy J5-class client bounded; tune with device RSS tests.
     PoolConfig {
         max_resident_blocks: 8_000,
@@ -41,7 +126,7 @@ fn native_pool_config() -> PoolConfig {
 }
 
 #[cfg(not(target_os = "android"))]
-fn native_pool_config() -> PoolConfig {
+pub(crate) fn native_pool_config() -> PoolConfig {
     PoolConfig::default()
 }
 
@@ -90,6 +175,7 @@ pub enum Command {
     RemoveIdentity,
     AddRelay(String),
     RemoveRelay(String),
+    SetSocks5(String),
     CreateRoom(String),
     JoinRoom(String),
     SelectRoom(String),
@@ -137,6 +223,25 @@ pub enum Command {
     Sync,
     SyncRoom(String),
     SendMessage(String),
+    SendAttachment {
+        name: String,
+        mime: String,
+        path: PathBuf,
+        temporary: bool,
+    },
+    DownloadAttachment {
+        hash: String,
+        name: String,
+    },
+    AddDmContact {
+        sig_pub: String,
+        enc_pub: String,
+        name: String,
+    },
+    SelectDm(String),
+    ClearActiveDm,
+    SyncDms,
+    SendDm(String),
 }
 
 #[derive(Debug, Clone)]
@@ -161,6 +266,12 @@ pub struct Snapshot {
     pub export_kind: String,
     pub relays: Vec<RelayView>,
     pub blocked: Vec<BlockedView>,
+    pub socks5: String,
+    pub dm_rows: Vec<DmRowView>,
+    pub active_dm: String,
+    pub active_dm_name: String,
+    pub active_dm_initial: String,
+    pub active_dm_key: String,
     pub host_running: bool,
     pub host_auto_start: bool,
     pub host_address: String,
@@ -184,6 +295,17 @@ pub struct BlockedView {
     pub short: String,
     pub kind: String,
     pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DmRowView {
+    pub peer_id: String,
+    pub display_name: String,
+    pub initial: String,
+    pub preview: String,
+    pub time_label: String,
+    pub unread: i32,
+    pub selected: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -213,6 +335,57 @@ pub struct MessageView {
     pub day_label: String,
     pub new_day: bool,
     pub grouped: bool,
+    pub attachment_hash: String,
+    pub attachment_name: String,
+    pub attachment_mime: String,
+    pub attachment_size: String,
+}
+
+#[derive(Clone)]
+struct CachedRoomSummary {
+    version: u64,
+    preview: String,
+    time_label: String,
+    unread: i32,
+}
+
+struct CachedRoomWindow {
+    version: u64,
+    messages: Vec<MessageView>,
+    last_used: u64,
+}
+
+#[derive(Clone)]
+struct DmMessageView {
+    eid: String,
+    peer: String,
+    body: String,
+    ts: u64,
+    depth: u8,
+    mine: bool,
+    attachment_hash: String,
+    attachment_name: String,
+    attachment_mime: String,
+    attachment_size: String,
+}
+
+#[derive(Clone)]
+struct DmBlobMeta {
+    hash: String,
+    name: String,
+    mime: String,
+    plain_size: u64,
+    manifest: BlobManifest,
+    key: [u8; 32],
+}
+
+#[derive(Default)]
+struct DmThread {
+    messages: Vec<DmMessageView>,
+    preview: String,
+    time_label: String,
+    latest_ts: u64,
+    unread: i32,
 }
 
 impl Default for Snapshot {
@@ -238,6 +411,12 @@ impl Default for Snapshot {
             export_kind: String::new(),
             relays: Vec::new(),
             blocked: Vec::new(),
+            socks5: String::new(),
+            dm_rows: Vec::new(),
+            active_dm: String::new(),
+            active_dm_name: String::new(),
+            active_dm_initial: String::new(),
+            active_dm_key: String::new(),
             host_running: false,
             host_auto_start: false,
             host_address: String::new(),
@@ -262,6 +441,8 @@ struct EncryptedConfigFile {
 struct Config {
     identity: Option<LocalNode>,
     relays: Vec<String>,
+    #[serde(default)]
+    socks5: Option<String>,
     rooms: Vec<RoomConfig>,
     active: Option<String>,
     #[serde(default)]
@@ -271,7 +452,18 @@ struct Config {
     #[serde(default)]
     read_marks: HashMap<String, u64>,
     #[serde(default)]
+    dm_contacts: Vec<DmContactConfig>,
+    #[serde(default)]
+    dm_read_marks: HashMap<String, u64>,
+    #[serde(default)]
     host: Option<HostConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DmContactConfig {
+    sig_pub: String,
+    enc_pub: String,
+    name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -307,6 +499,7 @@ struct Engine {
     data_dir: PathBuf,
     config: Config,
     pool: Arc<Pool>,
+    _pool_lock: Option<PoolLock>,
     runtime: tokio::runtime::Runtime,
     status: String,
     export_text: String,
@@ -317,7 +510,18 @@ struct Engine {
     background_sync_index: usize,
     last_background_sync: Instant,
     last_prune: Instant,
+    room_summaries: HashMap<String, CachedRoomSummary>,
+    room_windows: HashMap<String, CachedRoomWindow>,
+    cache_clock: u64,
+    dm_cache: PairKeyCache,
+    dm_bodies: HashMap<String, String>,
+    dm_blob_refs: HashMap<String, String>,
+    dm_blobs: HashMap<String, DmBlobMeta>,
+    dm_threads: HashMap<String, DmThread>,
+    active_dm: Option<String>,
     host: Option<HostHandle>,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    relay_service_config: Option<String>,
     passphrase: Option<String>,
     locked: bool,
     lock_mode: String,
@@ -402,6 +606,12 @@ fn config_snapshot(
             .map(|url| RelayView { url: url.clone() })
             .collect(),
         blocked: Vec::new(),
+        socks5: config.socks5.clone().unwrap_or_default(),
+        dm_rows: Vec::new(),
+        active_dm: String::new(),
+        active_dm_name: String::new(),
+        active_dm_initial: String::new(),
+        active_dm_key: String::new(),
         host_running: false,
         host_auto_start: config
             .host
@@ -463,6 +673,16 @@ impl Engine {
                 "",
             ));
         }
+        #[cfg(target_os = "android")]
+        let pool_lock = {
+            crate::platform::reclaim_relay_host();
+            Some(
+                PoolLock::acquire(&data_dir, Duration::from_secs(10))
+                    .context("waiting for the background relay host to release storage")?,
+            )
+        };
+        #[cfg(not(target_os = "android"))]
+        let pool_lock = None;
         let pool_base = data_dir.join("pool");
         let pool = Arc::new(Pool::open(
             pool_base
@@ -482,6 +702,7 @@ impl Engine {
             data_dir,
             config,
             pool,
+            _pool_lock: pool_lock,
             runtime,
             status: "Ready".to_owned(),
             export_text: String::new(),
@@ -492,7 +713,17 @@ impl Engine {
             background_sync_index: 0,
             last_background_sync: Instant::now(),
             last_prune: Instant::now(),
+            room_summaries: HashMap::new(),
+            room_windows: HashMap::new(),
+            cache_clock: 0,
+            dm_cache: PairKeyCache::new(64),
+            dm_bodies: HashMap::new(),
+            dm_blob_refs: HashMap::new(),
+            dm_blobs: HashMap::new(),
+            dm_threads: HashMap::new(),
+            active_dm: None,
             host: None,
+            relay_service_config: None,
             passphrase: None,
             locked,
             lock_mode,
@@ -547,6 +778,8 @@ impl Engine {
             let config: Config =
                 serde_json::from_slice(&plaintext).context("Local vault is corrupted")?;
             self.config = config;
+            self.clear_all_room_caches();
+            self.clear_dm_state();
             self.passphrase = Some(passphrase.to_owned());
             self.locked = false;
             self.lock_mode = "none".to_owned();
@@ -559,6 +792,7 @@ impl Engine {
                 self.config.active = self.config.rooms.first().map(|room| room.pub_key.clone());
             }
             self.configure_room_retention();
+            self.refresh_dms().ok();
             self.status = "Unlocked".to_owned();
             self.maybe_auto_start_host();
             Ok(())
@@ -608,6 +842,221 @@ impl Engine {
         self.config.rooms.iter().find(|room| room.pub_key == active)
     }
 
+    fn room_summary(
+        &mut self,
+        room_id: &str,
+        blocked: &HashSet<String>,
+        node_pub: Option<&str>,
+        mark: u64,
+    ) -> CachedRoomSummary {
+        let version = self.pool.room_version(room_id);
+        if let Some(cached) = self.room_summaries.get(room_id) {
+            if cached.version == version {
+                return cached.clone();
+            }
+        }
+        let summary = self.build_room_summary(room_id, blocked, node_pub, mark, version);
+        self.room_summaries
+            .insert(room_id.to_owned(), summary.clone());
+        summary
+    }
+
+    fn build_room_summary(
+        &self,
+        room_id: &str,
+        blocked: &HashSet<String>,
+        node_pub: Option<&str>,
+        mark: u64,
+        version: u64,
+    ) -> CachedRoomSummary {
+        let mut preview = String::new();
+        let mut time_label = String::new();
+        let mut latest_ts = 0u64;
+        let mut unread_ids = HashSet::new();
+        if let Ok(entries) = self.pool.get_room_channel(room_id, 1) {
+            for entry in entries {
+                let inner = innermost(&entry.env);
+                if inner.d.t != "room.message" {
+                    continue;
+                }
+                let body = message_body(inner);
+                let from_self = node_pub == Some(inner.d.n.as_str());
+                if !from_self && !blocked.contains(&inner.d.n) && inner.d.ts > mark {
+                    unread_ids.insert(message_key(&inner.d.n, inner.d.ts, &body));
+                }
+                if inner.d.ts > latest_ts {
+                    latest_ts = inner.d.ts;
+                    preview = preview_text(&body);
+                    time_label = clock(inner.d.ts);
+                }
+            }
+        }
+        CachedRoomSummary {
+            version,
+            preview,
+            time_label,
+            unread: unread_ids.len() as i32,
+        }
+    }
+
+    fn room_messages(
+        &mut self,
+        room_id: &str,
+        blocked: &HashSet<String>,
+        node_pub: Option<&str>,
+    ) -> Vec<MessageView> {
+        let version = self.pool.room_version(room_id);
+        self.cache_clock = self.cache_clock.wrapping_add(1);
+        let clock = self.cache_clock;
+        if let Some(cached) = self.room_windows.get_mut(room_id) {
+            if cached.version == version {
+                cached.last_used = clock;
+                return cached.messages.clone();
+            }
+        }
+
+        let messages = self.build_room_messages(room_id, blocked, node_pub);
+        if !self.room_windows.contains_key(room_id) && self.room_windows.len() >= ROOM_WINDOW_LIMIT
+        {
+            if let Some(oldest) = self
+                .room_windows
+                .iter()
+                .min_by_key(|(_, window)| window.last_used)
+                .map(|(id, _)| id.clone())
+            {
+                self.room_windows.remove(&oldest);
+            }
+        }
+        self.room_windows.insert(
+            room_id.to_owned(),
+            CachedRoomWindow {
+                version,
+                messages: messages.clone(),
+                last_used: clock,
+            },
+        );
+        messages
+    }
+
+    fn build_room_messages(
+        &self,
+        room_id: &str,
+        blocked: &HashSet<String>,
+        node_pub: Option<&str>,
+    ) -> Vec<MessageView> {
+        let Ok(entries) = self.pool.get_room_channel(room_id, 1) else {
+            return Vec::new();
+        };
+        let deleted: HashSet<String> = entries
+            .iter()
+            .filter_map(|entry| {
+                let inner = innermost(&entry.env);
+                if inner.d.t != "room.delete" {
+                    return None;
+                }
+                inner
+                    .d
+                    .c
+                    .as_ref()
+                    .and_then(|content| content.get("target"))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            })
+            .collect();
+        let mut blobs: HashMap<String, (String, String, String, u64)> = HashMap::new();
+        for entry in &entries {
+            let inner = innermost(&entry.env);
+            if inner.d.t == "room.blob" {
+                if let Some((hash, name, mime, size)) = room_blob_meta(&inner) {
+                    blobs.insert(eid(&entry.env), (hash, name, mime, size));
+                }
+            }
+        }
+        let mut best: HashMap<String, (u8, MessageView, u64)> = HashMap::new();
+        for entry in entries {
+            let inner = innermost(&entry.env);
+            if inner.d.t != "room.message" || blocked.contains(&inner.d.n) {
+                continue;
+            }
+            let body = message_body(&inner);
+            let event_id = eid(&entry.env);
+            if deleted.contains(&event_id) {
+                continue;
+            }
+            let layer = depth(&entry.env);
+            let key = message_key(&inner.d.n, inner.d.ts, &body);
+            let attachment = inner
+                .d
+                .c
+                .as_ref()
+                .and_then(|content| content.get("blobs"))
+                .and_then(|value| value.as_array())
+                .and_then(|ids| ids.first())
+                .and_then(|id| id.as_str())
+                .and_then(|id| blobs.get(id));
+            let view = MessageView {
+                eid: event_id,
+                author: short_key(&inner.d.n),
+                author_id: inner.d.n.clone(),
+                author_initial: initial(&inner.d.n),
+                body,
+                clock: clock(inner.d.ts),
+                mine: node_pub == Some(inner.d.n.as_str()),
+                committed: layer >= 2,
+                status: if layer >= 2 {
+                    "sent".to_owned()
+                } else {
+                    "sending".to_owned()
+                },
+                day_label: day_label(inner.d.ts),
+                new_day: false,
+                grouped: false,
+                attachment_hash: attachment.map(|value| value.0.clone()).unwrap_or_default(),
+                attachment_name: attachment.map(|value| value.1.clone()).unwrap_or_default(),
+                attachment_mime: attachment.map(|value| value.2.clone()).unwrap_or_default(),
+                attachment_size: attachment
+                    .map(|value| attachment_size_label(value.3))
+                    .unwrap_or_default(),
+            };
+            let replace = best
+                .get(&key)
+                .map(|(existing_depth, _, existing_ts)| {
+                    (layer, inner.d.ts) > (*existing_depth, *existing_ts)
+                })
+                .unwrap_or(true);
+            if replace {
+                best.insert(key, (layer, view, inner.d.ts));
+            }
+        }
+        let mut ordered: Vec<(u64, MessageView)> =
+            best.into_values().map(|(_, view, ts)| (ts, view)).collect();
+        ordered.sort_by_key(|(ts, _)| *ts);
+        let skip = ordered.len().saturating_sub(MAX_VISIBLE_MESSAGES);
+        let mut previous_day = String::new();
+        let mut previous_author = String::new();
+        ordered
+            .into_iter()
+            .skip(skip)
+            .map(|(_, mut view)| {
+                view.new_day = view.day_label != previous_day;
+                view.grouped = !view.new_day && previous_author == view.author_id;
+                previous_day = view.day_label.clone();
+                previous_author = view.author_id.clone();
+                view
+            })
+            .collect()
+    }
+
+    fn clear_room_cache(&mut self, room_id: &str) {
+        self.room_summaries.remove(room_id);
+        self.room_windows.remove(room_id);
+    }
+
+    fn clear_all_room_caches(&mut self) {
+        self.room_summaries.clear();
+        self.room_windows.clear();
+    }
+
     fn assign_room_class(&mut self, room: &RoomConfig) {
         if self.pool.has_room_class(&room.pub_key) {
             return;
@@ -635,6 +1084,14 @@ impl Engine {
     }
 
     fn handle(&mut self, command: Command) -> Result<()> {
+        let result = self.handle_inner(command);
+        if result.is_ok() {
+            self.refresh_relay_service_config();
+        }
+        result
+    }
+
+    fn handle_inner(&mut self, command: Command) -> Result<()> {
         if self.locked {
             return match command {
                 Command::UnlockConfig(passphrase) => self.unlock_config(&passphrase),
@@ -663,6 +1120,7 @@ impl Engine {
             Command::RemoveIdentity => self.remove_identity(),
             Command::AddRelay(url) => self.add_relay(&url),
             Command::RemoveRelay(url) => self.remove_relay(&url),
+            Command::SetSocks5(value) => self.set_socks5(&value),
             Command::CreateRoom(name) => self.create_room(&name),
             Command::JoinRoom(input) => self.join_room(&input),
             Command::SelectRoom(room_id) => self.select_room(&room_id),
@@ -701,6 +1159,25 @@ impl Engine {
             Command::Sync => self.sync_active(),
             Command::SyncRoom(room_id) => self.sync_room(&room_id),
             Command::SendMessage(body) => self.send_message(&body),
+            Command::SendAttachment {
+                name,
+                mime,
+                path,
+                temporary,
+            } => self.send_attachment(&name, &mime, &path, temporary),
+            Command::DownloadAttachment { hash, name } => self.download_attachment(&hash, &name),
+            Command::AddDmContact {
+                sig_pub,
+                enc_pub,
+                name,
+            } => self.add_dm_contact(&sig_pub, &enc_pub, &name),
+            Command::SelectDm(peer) => self.select_dm(&peer),
+            Command::ClearActiveDm => {
+                self.active_dm = None;
+                Ok(())
+            }
+            Command::SyncDms => self.sync_dms(),
+            Command::SendDm(body) => self.send_dm(&body),
         }
     }
 
@@ -747,6 +1224,9 @@ impl Engine {
     }
 
     fn install_identity(&mut self, node: LocalNode) -> Result<()> {
+        if self.host.is_some() {
+            self.stop_host()?;
+        }
         let sig_seed = base64url::decode(node.sig.priv_key.trim())?;
         let sig_pub = base64url::encode(&ed25519_pub_from_seed(&sig_seed)?);
         if sig_pub != node.sig.pub_key {
@@ -760,6 +1240,8 @@ impl Engine {
             bail!("Encryption public key does not match the private key");
         }
         self.config.identity = Some(node);
+        self.clear_all_room_caches();
+        self.clear_dm_state();
         if self.passphrase.is_some() {
             self.save_config()?;
         } else {
@@ -813,9 +1295,14 @@ impl Engine {
     }
 
     fn remove_identity(&mut self) -> Result<()> {
+        if self.host.is_some() {
+            self.stop_host()?;
+        }
         self.config.identity = None;
         self.sync_cursors.clear();
         self.background_sync_index = 0;
+        self.clear_all_room_caches();
+        self.clear_dm_state();
         if !self.config.has_secrets() {
             self.passphrase = None;
         }
@@ -851,6 +1338,28 @@ impl Engine {
         self.save_config()?;
         self.status = "Relay removed".to_owned();
         Ok(())
+    }
+
+    fn set_socks5(&mut self, value: &str) -> Result<()> {
+        let value = value.trim();
+        if value.is_empty() {
+            self.config.socks5 = None;
+            self.save_config()?;
+            self.status = "SOCKS5 proxy cleared".to_owned();
+            return Ok(());
+        }
+        let proxy = Socks5Proxy::parse(value)?;
+        self.config.socks5 = Some(proxy.to_string());
+        self.save_config()?;
+        self.status = format!("SOCKS5 proxy set to {proxy}");
+        Ok(())
+    }
+
+    fn proxy(&self) -> Option<Socks5Proxy> {
+        self.config
+            .socks5
+            .as_deref()
+            .and_then(|value| Socks5Proxy::parse(value).ok())
     }
 
     fn create_room(&mut self, name: &str) -> Result<()> {
@@ -1000,8 +1509,10 @@ impl Engine {
         if !self.config.rooms.iter().any(|room| room.pub_key == room_id) {
             bail!("Unknown room");
         }
+        self.active_dm = None;
         self.config.active = Some(room_id.to_owned());
         self.config.read_marks.insert(room_id.to_owned(), now_ms());
+        self.room_summaries.remove(room_id);
         self.save_config()?;
         Ok(())
     }
@@ -1064,6 +1575,7 @@ impl Engine {
         self.pool.put(&outgoing)?;
         self.config.rooms.retain(|room| room.pub_key != room_id);
         self.config.read_marks.remove(room_id);
+        self.clear_room_cache(room_id);
         if self.config.active.as_deref() == Some(room_id) {
             self.config.active = self.config.rooms.first().map(|room| room.pub_key.clone());
         }
@@ -1094,6 +1606,7 @@ impl Engine {
         }
         self.config.read_marks.remove(room_id);
         self.sync_cursors.remove(room_id);
+        self.clear_room_cache(room_id);
         if self.config.active.as_deref() == Some(room_id) {
             self.config.active = self.config.rooms.first().map(|room| room.pub_key.clone());
         }
@@ -1334,6 +1847,7 @@ impl Engine {
             },
             now_ms(),
         )?;
+        self.clear_all_room_caches();
         self.status = if kind == "spam" {
             "Node marked as spam".to_owned()
         } else {
@@ -1346,6 +1860,7 @@ impl Engine {
         if !self.pool.unblock_node(node_pub)? {
             bail!("Node is not blocked");
         }
+        self.clear_all_room_caches();
         self.status = "Node unblocked".to_owned();
         Ok(())
     }
@@ -1370,6 +1885,43 @@ impl Engine {
             "Notifications disabled".to_owned()
         };
         Ok(())
+    }
+
+    fn refresh_relay_service_config(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            let (Some(host), Some(node)) = (&self.host, &self.config.identity) else {
+                self.relay_service_config = None;
+                return;
+            };
+            let port = host.port;
+            let proto = host.proto.clone();
+            let node = node.clone();
+            let rooms: HashMap<String, LocalRoom> = self
+                .config
+                .rooms
+                .iter()
+                .filter_map(|room| {
+                    room.room_identity
+                        .clone()
+                        .map(|identity| (room.pub_key.clone(), identity))
+                })
+                .collect();
+            let Ok(json) = serde_json::to_string(&RelayHostConfig {
+                data_dir: self.data_dir.to_string_lossy().into_owned(),
+                node,
+                rooms,
+                port,
+                proto: proto.clone(),
+            }) else {
+                return;
+            };
+            if self.relay_service_config.as_deref() == Some(json.as_str()) {
+                return;
+            }
+            crate::platform::host_started(&format!("{proto}://0.0.0.0:{port}"), &json);
+            self.relay_service_config = Some(json);
+        }
     }
 
     fn start_host(&mut self, port: u16, proto: &str) -> Result<()> {
@@ -1401,6 +1953,13 @@ impl Engine {
             })
             .collect();
         let metrics = Arc::new(RelayMetrics::new());
+        let service_config = serde_json::to_string(&RelayHostConfig {
+            data_dir: self.data_dir.to_string_lossy().into_owned(),
+            node: node.clone(),
+            rooms: rooms.clone(),
+            port,
+            proto: proto.to_owned(),
+        })?;
         let relay_config = Arc::new(RelayConfig {
             node,
             endpoints: vec![EndpointConfig {
@@ -1452,7 +2011,8 @@ impl Engine {
             port,
             proto: proto.to_owned(),
         });
-        crate::platform::host_started(&format!("{proto}://0.0.0.0:{port}"));
+        crate::platform::host_started(&format!("{proto}://0.0.0.0:{port}"), &service_config);
+        self.relay_service_config = Some(service_config);
         self.status = format!("Relay host listening on {proto}://0.0.0.0:{port}");
         Ok(())
     }
@@ -1463,6 +2023,7 @@ impl Engine {
         };
         let _ = host.stop.send(());
         crate::platform::host_stopped();
+        self.relay_service_config = None;
         self.status = "Relay host stopped".to_owned();
         Ok(())
     }
@@ -1518,6 +2079,469 @@ impl Engine {
         }
     }
 
+    fn add_dm_contact(&mut self, sig_pub: &str, enc_pub: &str, name: &str) -> Result<()> {
+        let node = self.node()?.clone();
+        let sig_pub = sig_pub.trim();
+        let enc_pub = enc_pub.trim();
+        if sig_pub == node.sig.pub_key {
+            bail!("That is this device's own identity");
+        }
+        for (value, label) in [(sig_pub, "signing"), (enc_pub, "encryption")] {
+            if value.len() != 43
+                || base64url::decode(value)
+                    .map(|bytes| bytes.len() != 32)
+                    .unwrap_or(true)
+            {
+                bail!("The {label} key must be 43 base64url characters");
+            }
+        }
+        let existing = self
+            .config
+            .dm_contacts
+            .iter()
+            .position(|contact| contact.sig_pub == sig_pub);
+        let display_name = if name.trim().is_empty() {
+            existing
+                .and_then(|index| self.config.dm_contacts.get(index))
+                .map(|contact| contact.name.clone())
+                .unwrap_or_else(|| short_key(sig_pub))
+        } else {
+            name.trim().to_owned()
+        };
+        if let Some(index) = existing {
+            let contact = &mut self.config.dm_contacts[index];
+            if contact.enc_pub != enc_pub {
+                self.dm_bodies.clear();
+                self.dm_blob_refs.clear();
+            }
+            contact.enc_pub = enc_pub.to_owned();
+            contact.name = display_name;
+        } else {
+            self.config.dm_contacts.push(DmContactConfig {
+                sig_pub: sig_pub.to_owned(),
+                enc_pub: enc_pub.to_owned(),
+                name: display_name,
+            });
+        }
+        self.active_dm = Some(sig_pub.to_owned());
+        self.mark_dm_read(sig_pub);
+        self.save_config()?;
+        self.refresh_dms()?;
+        self.status = "Direct message ready".to_owned();
+        Ok(())
+    }
+
+    fn select_dm(&mut self, peer: &str) -> Result<()> {
+        if !self
+            .config
+            .dm_contacts
+            .iter()
+            .any(|contact| contact.sig_pub == peer)
+        {
+            bail!("Unknown contact");
+        }
+        self.active_dm = Some(peer.to_owned());
+        self.mark_dm_read(peer);
+        self.save_config()?;
+        Ok(())
+    }
+
+    fn clear_dm_state(&mut self) {
+        self.dm_cache.clear();
+        self.dm_bodies.clear();
+        self.dm_blob_refs.clear();
+        self.dm_blobs.clear();
+        self.dm_threads.clear();
+        self.active_dm = None;
+    }
+
+    fn mark_dm_read(&mut self, peer: &str) {
+        let latest = self
+            .dm_threads
+            .get(peer)
+            .map(|thread| thread.latest_ts)
+            .unwrap_or(0);
+        if latest <= self.config.dm_read_marks.get(peer).copied().unwrap_or(0) {
+            return;
+        }
+        self.config.dm_read_marks.insert(peer.to_owned(), latest);
+        if let Some(thread) = self.dm_threads.get_mut(peer) {
+            thread.unread = 0;
+        }
+    }
+
+    fn send_dm(&mut self, body: &str) -> Result<()> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Ok(());
+        }
+        let node = self.node()?.clone();
+        let peer = self
+            .active_dm
+            .clone()
+            .ok_or_else(|| anyhow!("Select a direct message first"))?;
+        let contact = self
+            .config
+            .dm_contacts
+            .iter()
+            .find(|contact| contact.sig_pub == peer)
+            .cloned()
+            .ok_or_else(|| anyhow!("Add the recipient first"))?;
+        let pair_key = self
+            .dm_cache
+            .pair_key(&node.enc.priv_key, &contact.enc_pub)?;
+        let envelope = make_private_message_with_pair_key(
+            &node,
+            &peer,
+            &contact.enc_pub,
+            &pair_key,
+            body,
+            Vec::new(),
+        )?;
+        let event_id = eid(&envelope);
+        self.pool.put(&envelope)?;
+        self.dm_bodies.insert(event_id, body.to_owned());
+        let published = if self.config.relays.is_empty() {
+            Ok(0)
+        } else {
+            self.request_private(vec![envelope])
+        };
+        self.refresh_dms()?;
+        self.status = match published {
+            Ok(_) => "Private message sent".to_owned(),
+            Err(error) => format!("Private message saved locally: {error:#}"),
+        };
+        Ok(())
+    }
+
+    fn sync_dms(&mut self) -> Result<()> {
+        self.sync_dms_with(true)
+    }
+
+    fn sync_dms_with(&mut self, announce: bool) -> Result<()> {
+        self.node()?;
+        if self.config.relays.is_empty() {
+            self.refresh_dms()?;
+            if announce {
+                self.status = "No relay configured".to_owned();
+            }
+            return Ok(());
+        }
+        let fetched = self.request_private(Vec::new())?;
+        self.refresh_dms()?;
+        if announce {
+            self.status = format!("Synced {fetched} private event(s)");
+        }
+        Ok(())
+    }
+
+    fn request_private(&mut self, offers: Vec<Envelope>) -> Result<usize> {
+        let node = self.node()?.clone();
+        if self.config.relays.is_empty() {
+            return Ok(0);
+        }
+        let want_rooms = vec![WantRoom {
+            room_pub: node.sig.pub_key.clone(),
+            after: 0,
+            limit: 500,
+        }];
+        let proxy = self.proxy();
+        let mut total = 0usize;
+        let mut reached = 0usize;
+        let mut errors = Vec::new();
+        for relay in self.config.relays.clone() {
+            let config = PoolExchangeConfig {
+                offer: offers.clone(),
+                want_rooms: want_rooms.clone(),
+                types: vec!["private.message".to_owned(), "private.blob".to_owned()],
+                proxy: proxy.clone(),
+                timeout: Some(Duration::from_secs(30)),
+            };
+            match self
+                .runtime
+                .block_on(pool_exchange(&relay, &node, config, TlsVerify::AcceptAny))
+            {
+                Ok(envelopes) => {
+                    reached += 1;
+                    total += envelopes.len();
+                    self.ingest_envelopes(&envelopes)?;
+                }
+                Err(error) => errors.push(format!("{relay}: {error}")),
+            }
+        }
+        if reached == 0 {
+            bail!("{}", errors.join("; "));
+        }
+        Ok(total)
+    }
+
+    fn decrypt_dm_content(
+        &mut self,
+        node: &LocalNode,
+        cipher: &PrivateCiphertextV2,
+        mine: bool,
+        peer_enc: &str,
+    ) -> Option<serde_json::Value> {
+        if mine {
+            if peer_enc.is_empty() {
+                return None;
+            }
+            self.dm_cache
+                .pair_key(&node.enc.priv_key, peer_enc)
+                .and_then(|pair_key| decrypt_private_v2_with_key(cipher, peer_enc, &pair_key))
+                .ok()
+        } else {
+            self.dm_cache
+                .pair_key(&node.enc.priv_key, &cipher.from)
+                .and_then(|pair_key| {
+                    decrypt_private_v2_with_key(cipher, &node.enc.pub_key, &pair_key)
+                })
+                .ok()
+        }
+    }
+
+    fn refresh_dms(&mut self) -> Result<()> {
+        let node = self.node()?.clone();
+        let entries = self.pool.get_private(&node.sig.pub_key)?;
+        self.dm_blobs.clear();
+        let mut best: HashMap<String, (u8, Envelope)> = HashMap::new();
+        let mut acknowledged: HashSet<String> = HashSet::new();
+        for entry in entries {
+            let inner = innermost(&entry.env);
+            if inner.d.t != "private.message" && inner.d.t != "private.blob" {
+                continue;
+            }
+            let event_id = eid(&entry.env);
+            let layer = depth(&entry.env);
+            if layer >= 2 && inner.d.t == "private.message" {
+                acknowledged.insert(event_id.clone());
+            }
+            let replace = best
+                .get(&event_id)
+                .map(|(existing_depth, _)| layer > *existing_depth)
+                .unwrap_or(true);
+            if replace {
+                best.insert(event_id, (layer, (*entry.env).clone()));
+            }
+        }
+
+        let mut contacts_changed = false;
+        let mut marks_changed = false;
+        let mut threads: HashMap<String, Vec<DmMessageView>> = HashMap::new();
+        let mut pending_acks = Vec::new();
+        for (event_id, (layer, envelope)) in &best {
+            let inner = innermost(envelope);
+            let Some(content) = inner.d.c.as_ref() else {
+                continue;
+            };
+            let Ok(cipher) = private_cipher_from_value(content) else {
+                continue;
+            };
+            let mine = inner.d.n == node.sig.pub_key;
+            let peer = if mine {
+                inner.d.to.clone().unwrap_or_default()
+            } else {
+                inner.d.n.clone()
+            };
+            if peer.is_empty() {
+                continue;
+            }
+
+            let contact_index = self
+                .config
+                .dm_contacts
+                .iter()
+                .position(|contact| contact.sig_pub == peer);
+            let mut peer_enc = contact_index
+                .and_then(|index| self.config.dm_contacts.get(index))
+                .map(|contact| contact.enc_pub.clone())
+                .unwrap_or_default();
+            if !mine && peer_enc != cipher.from {
+                if let Some(index) = contact_index {
+                    self.config.dm_contacts[index].enc_pub = cipher.from.clone();
+                } else {
+                    self.config.dm_contacts.push(DmContactConfig {
+                        sig_pub: peer.clone(),
+                        enc_pub: cipher.from.clone(),
+                        name: short_key(&peer),
+                    });
+                }
+                contacts_changed = true;
+                self.dm_bodies.clear();
+                self.dm_blob_refs.clear();
+                peer_enc = cipher.from.clone();
+            }
+
+            if inner.d.t == "private.blob" {
+                if let Some(content) = self.decrypt_dm_content(&node, &cipher, mine, &peer_enc) {
+                    if let Some(meta) = dm_blob_meta(&content) {
+                        self.dm_blobs.insert(event_id.clone(), meta);
+                    }
+                }
+                continue;
+            }
+
+            let body = if let Some(cached) = self.dm_bodies.get(event_id).cloned() {
+                cached
+            } else {
+                let decrypted = self.decrypt_dm_content(&node, &cipher, mine, &peer_enc);
+                let body = decrypted
+                    .as_ref()
+                    .and_then(|content| content.get("body"))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| "(unable to decrypt)".to_owned());
+                if let Some(id) = decrypted
+                    .as_ref()
+                    .and_then(|content| content.get("blobs"))
+                    .and_then(|value| value.as_array())
+                    .and_then(|ids| ids.first())
+                    .and_then(|id| id.as_str())
+                {
+                    self.dm_blob_refs.insert(event_id.clone(), id.to_owned());
+                }
+                self.dm_bodies.insert(event_id.clone(), body.clone());
+                body
+            };
+
+            threads
+                .entry(peer.clone())
+                .or_default()
+                .push(DmMessageView {
+                    eid: event_id.clone(),
+                    peer: peer.clone(),
+                    body,
+                    ts: inner.d.ts,
+                    depth: *layer,
+                    mine,
+                    attachment_hash: String::new(),
+                    attachment_name: String::new(),
+                    attachment_mime: String::new(),
+                    attachment_size: String::new(),
+                });
+
+            if !mine && *layer == 1 && !acknowledged.contains(event_id) {
+                if let Ok(ack) = wrap_private_ack(envelope.clone(), &node) {
+                    pending_acks.push(ack);
+                }
+            }
+        }
+
+        for messages in threads.values_mut() {
+            for message in messages {
+                let Some(blob_id) = self.dm_blob_refs.get(&message.eid) else {
+                    continue;
+                };
+                let Some(blob) = self.dm_blobs.get(blob_id) else {
+                    continue;
+                };
+                message.attachment_hash = blob.hash.clone();
+                message.attachment_name = blob.name.clone();
+                message.attachment_mime = blob.mime.clone();
+                message.attachment_size = attachment_size_label(blob.plain_size);
+            }
+        }
+
+        let mut refreshed = HashMap::new();
+        for (peer, mut messages) in threads {
+            messages.sort_by(|a, b| a.ts.cmp(&b.ts).then_with(|| a.eid.cmp(&b.eid)));
+            let Some(latest) = messages.last() else {
+                continue;
+            };
+            let mut mark = self.config.dm_read_marks.get(&peer).copied().unwrap_or(0);
+            if self.active_dm.as_deref() == Some(peer.as_str()) && latest.ts > mark {
+                mark = latest.ts;
+                self.config.dm_read_marks.insert(peer.clone(), mark);
+                marks_changed = true;
+            }
+            let unread = messages
+                .iter()
+                .filter(|message| !message.mine && message.ts > mark)
+                .count() as i32;
+            refreshed.insert(
+                peer,
+                DmThread {
+                    preview: preview_text(&latest.body),
+                    time_label: clock(latest.ts),
+                    latest_ts: latest.ts,
+                    unread,
+                    messages,
+                },
+            );
+        }
+        self.dm_threads = refreshed;
+        if contacts_changed || marks_changed {
+            self.save_config()?;
+        }
+
+        if !pending_acks.is_empty() {
+            let refs: Vec<&Envelope> = pending_acks.iter().collect();
+            self.pool.put_batch(&refs)?;
+            if !self.config.relays.is_empty() {
+                if let Err(error) = self.request_private(pending_acks) {
+                    eprintln!("[toloo] private ack publish failed: {error:#}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn dm_message_views(
+        &self,
+        peer: &str,
+        own_sig: Option<&str>,
+        contact_name: &str,
+    ) -> Vec<MessageView> {
+        let Some(thread) = self.dm_threads.get(peer) else {
+            return Vec::new();
+        };
+        let mut previous_day = String::new();
+        let mut previous_author = String::new();
+        thread
+            .messages
+            .iter()
+            .map(|message| {
+                let author_id = if message.mine {
+                    own_sig.unwrap_or("").to_owned()
+                } else {
+                    message.peer.clone()
+                };
+                let author = if message.mine {
+                    "You".to_owned()
+                } else {
+                    contact_name.to_owned()
+                };
+                let day = day_label(message.ts);
+                let new_day = day != previous_day;
+                let grouped = !new_day && previous_author == author_id;
+                previous_day = day.clone();
+                previous_author = author_id.clone();
+                MessageView {
+                    eid: message.eid.clone(),
+                    author: author.clone(),
+                    author_id,
+                    author_initial: initial(&author),
+                    body: message.body.clone(),
+                    clock: clock(message.ts),
+                    mine: message.mine,
+                    committed: message.depth >= 2,
+                    status: if message.depth >= 2 {
+                        "delivered".to_owned()
+                    } else {
+                        "sending".to_owned()
+                    },
+                    day_label: day,
+                    new_day,
+                    grouped,
+                    attachment_hash: message.attachment_hash.clone(),
+                    attachment_name: message.attachment_name.clone(),
+                    attachment_mime: message.attachment_mime.clone(),
+                    attachment_size: message.attachment_size.clone(),
+                }
+            })
+            .collect()
+    }
+
     fn send_message(&mut self, body: &str) -> Result<()> {
         let body = body.trim();
         if body.is_empty() {
@@ -1561,6 +2585,338 @@ impl Engine {
         Ok(())
     }
 
+    fn wait_for_outgoing_slot(&mut self) {
+        let now = now_ms();
+        if now <= self.last_outgoing_ts {
+            std::thread::sleep(Duration::from_millis(self.last_outgoing_ts - now + 1));
+        }
+    }
+
+    fn upload_blob_pieces(&self, manifest: &BlobManifest, pieces: &[Vec<u8>]) -> Result<()> {
+        if self.config.relays.is_empty() {
+            bail!("Add a relay before sending attachments");
+        }
+        let node = self.node()?.clone();
+        let proxy = self.proxy();
+        let urls = self.config.relays.clone();
+        let cancel = begin_transfer("Uploading attachment…");
+        let mut control = BlobTransferControl::new(cancel)
+            .with_progress(|done, total| update_transfer(done, total));
+        let result = self.runtime.block_on(blob_upload_many(
+            &urls,
+            &node,
+            manifest,
+            pieces,
+            TlsVerify::AcceptAny,
+            proxy.as_ref(),
+            &mut control,
+        ));
+        end_transfer();
+        result
+    }
+
+    fn download_blob_bytes(&self, manifest: &BlobManifest) -> Result<Vec<u8>> {
+        if self.config.relays.is_empty() {
+            bail!("Add a relay before downloading attachments");
+        }
+        let node = self.node()?.clone();
+        let proxy = self.proxy();
+        let urls = self.config.relays.clone();
+        let cancel = begin_transfer("Downloading attachment…");
+        let mut control = BlobTransferControl::new(cancel)
+            .with_progress(|done, total| update_transfer(done, total));
+        let result = self.runtime.block_on(blob_download_many(
+            &urls,
+            &node,
+            manifest,
+            TlsVerify::AcceptAny,
+            proxy.as_ref(),
+            &mut control,
+        ));
+        end_transfer();
+        result
+    }
+
+    fn upload_attachment_blob(
+        &mut self,
+        manifest: &BlobManifest,
+        pieces: &[Vec<u8>],
+    ) -> Result<bool> {
+        match self.upload_blob_pieces(manifest, pieces) {
+            Ok(()) => Ok(true),
+            Err(error) if transfer_cancelled(&error) => {
+                self.status = "Attachment upload cancelled".to_owned();
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn download_attachment_blob(&mut self, manifest: &BlobManifest) -> Result<Option<Vec<u8>>> {
+        match self.download_blob_bytes(manifest) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if transfer_cancelled(&error) => {
+                self.status = "Attachment download cancelled".to_owned();
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn find_room_blob_manifest(&self, room_id: &str, hash: &str) -> Option<BlobManifest> {
+        let entries = self.pool.get_room_channel(room_id, 1).ok()?;
+        for entry in entries {
+            let inner = innermost(&entry.env);
+            if inner.d.t != "room.blob" {
+                continue;
+            }
+            let Some(manifest) = room_blob_manifest(&inner) else {
+                continue;
+            };
+            if manifest.hash.eq_ignore_ascii_case(hash) {
+                return Some(manifest);
+            }
+        }
+        None
+    }
+
+    fn send_attachment(
+        &mut self,
+        name: &str,
+        mime: &str,
+        path: &std::path::Path,
+        temporary: bool,
+    ) -> Result<()> {
+        if self.active_dm.is_some() {
+            self.send_dm_attachment(name, mime, path, temporary)
+        } else {
+            self.send_room_attachment(name, mime, path, temporary)
+        }
+    }
+
+    fn send_dm_attachment(
+        &mut self,
+        name: &str,
+        mime: &str,
+        path: &std::path::Path,
+        temporary: bool,
+    ) -> Result<()> {
+        let (name, mime, bytes) = read_attachment_file(name, mime, path, temporary)?;
+        let node = self.node()?.clone();
+        let peer = self
+            .active_dm
+            .clone()
+            .ok_or_else(|| anyhow!("Select a direct message first"))?;
+        let contact = self
+            .config
+            .dm_contacts
+            .iter()
+            .find(|contact| contact.sig_pub == peer)
+            .cloned()
+            .ok_or_else(|| anyhow!("Add the recipient first"))?;
+        let pair_key = self
+            .dm_cache
+            .pair_key(&node.enc.priv_key, &contact.enc_pub)?;
+
+        let blob_key = blob::generate_blob_key();
+        let (manifest, pieces) = blob::encrypt_blob(&bytes, &blob_key, ATTACHMENT_PIECE_SIZE)?;
+        self.status = format!("Uploading encrypted {name}…");
+        if !self.upload_attachment_blob(&manifest, &pieces)? {
+            return Ok(());
+        }
+
+        let blob = make_private_blob_with_pair_key(
+            &node,
+            &peer,
+            &contact.enc_pub,
+            &pair_key,
+            &manifest,
+            &blob_key,
+            bytes.len() as u64,
+            Some(&mime),
+            Some(&name),
+        )?;
+        let blob_id = eid(&blob);
+        wait_until_after(innermost(&blob).d.ts);
+        let message = make_private_message_with_pair_key(
+            &node,
+            &peer,
+            &contact.enc_pub,
+            &pair_key,
+            &name,
+            vec![blob_id.clone()],
+        )?;
+        let message_id = eid(&message);
+        self.pool.put_batch(&[&blob, &message])?;
+        self.dm_bodies.insert(message_id.clone(), name.clone());
+        self.dm_blob_refs.insert(message_id, blob_id.clone());
+        self.dm_blobs.insert(
+            blob_id,
+            DmBlobMeta {
+                hash: manifest.hash.clone(),
+                name: name.clone(),
+                mime: mime.clone(),
+                plain_size: bytes.len() as u64,
+                manifest,
+                key: blob_key,
+            },
+        );
+        let published = if self.config.relays.is_empty() {
+            Ok(0)
+        } else {
+            self.request_private(vec![blob, message])
+        };
+        self.refresh_dms()?;
+        self.status = match published {
+            Ok(_) => format!(
+                "Encrypted attachment sent ({})",
+                attachment_size_label(bytes.len() as u64)
+            ),
+            Err(error) => format!("Encrypted attachment saved locally: {error:#}"),
+        };
+        Ok(())
+    }
+
+    fn send_room_attachment(
+        &mut self,
+        name: &str,
+        mime: &str,
+        path: &std::path::Path,
+        temporary: bool,
+    ) -> Result<()> {
+        let (name, mime, bytes) = read_attachment_file(name, mime, path, temporary)?;
+        let room = self
+            .active_room()
+            .cloned()
+            .ok_or_else(|| anyhow!("Select a room first"))?;
+        let size = bytes.len() as u64;
+
+        let (manifest, pieces) = blob::split_blob(&bytes, ATTACHMENT_PIECE_SIZE)?;
+        self.status = format!("Uploading {name}…");
+        if !self.upload_attachment_blob(&manifest, &pieces)? {
+            return Ok(());
+        }
+
+        let node = self.node()?.clone();
+        self.wait_for_outgoing_slot();
+        let metadata =
+            make_room_blob(&node, &room.pub_key, 1, &manifest, Some(&mime), Some(&name))?;
+        self.last_outgoing_ts = innermost(&metadata).d.ts;
+        let metadata_id = eid(&metadata);
+        self.wait_for_outgoing_slot();
+        let message = make_room_message(&node, &room.pub_key, 1, &name, vec![metadata_id])?;
+        self.last_outgoing_ts = innermost(&message).d.ts;
+
+        let mut outgoing = Vec::with_capacity(2);
+        if let Some(room_identity) = &room.room_identity {
+            let mut timestamp = now_ms();
+            for event in [metadata, message] {
+                timestamp = timestamp
+                    .max(innermost(&event).d.ts)
+                    .max(timestamp.saturating_add(1));
+                outgoing.push(wrap_commit(event, room_identity, timestamp)?);
+            }
+        } else {
+            outgoing.push(metadata);
+            outgoing.push(message);
+        }
+        let refs: Vec<&Envelope> = outgoing.iter().collect();
+        self.pool.put_batch(&refs)?;
+
+        let mut offers = room
+            .room_create
+            .clone()
+            .map(|create| vec![create])
+            .unwrap_or_default();
+        offers.extend(outgoing);
+        match self.exchange(offers, &room.pub_key) {
+            Ok(_) => {
+                if room.room_identity.is_some() {
+                    let committed = self.commit_pending(&room)?;
+                    self.status = format!(
+                        "Attachment sent ({}); committed {committed} pending event(s)",
+                        attachment_size_label(size)
+                    );
+                } else {
+                    self.status = format!("Attachment sent ({})", attachment_size_label(size));
+                }
+            }
+            Err(error) => {
+                self.status = format!("Attachment saved locally: {error:#}");
+            }
+        }
+        Ok(())
+    }
+
+    fn download_attachment(&mut self, hash: &str, name: &str) -> Result<()> {
+        if self.active_dm.is_some() {
+            return self.download_dm_attachment(hash, name);
+        }
+        let room = self
+            .active_room()
+            .ok_or_else(|| anyhow!("Select a room first"))?
+            .clone();
+        let manifest = self
+            .find_room_blob_manifest(&room.pub_key, hash)
+            .ok_or_else(|| anyhow!("Attachment metadata not found"))?;
+        if manifest.size > platform::MAX_ATTACHMENT_BYTES {
+            bail!("Attachment is too large to download (max 16 MiB)");
+        }
+        self.status = "Downloading attachment…".to_owned();
+        let Some(bytes) = self.download_attachment_blob(&manifest)? else {
+            return Ok(());
+        };
+        self.stage_downloaded_attachment(hash, name, &bytes)
+    }
+
+    fn download_dm_attachment(&mut self, hash: &str, name: &str) -> Result<()> {
+        let meta = self
+            .dm_blobs
+            .values()
+            .find(|blob| blob.hash.eq_ignore_ascii_case(hash))
+            .cloned()
+            .ok_or_else(|| anyhow!("Attachment metadata not found"))?;
+        if meta.plain_size > platform::MAX_ATTACHMENT_BYTES {
+            bail!("Attachment is too large to download (max 16 MiB)");
+        }
+        let max_encrypted = platform::MAX_ATTACHMENT_BYTES
+            + ((platform::MAX_ATTACHMENT_BYTES / ATTACHMENT_PIECE_SIZE as u64) + 1) * 16;
+        if meta.manifest.size > max_encrypted {
+            bail!("Encrypted attachment is too large to download");
+        }
+        self.status = "Downloading encrypted attachment…".to_owned();
+        let Some(encrypted) = self.download_attachment_blob(&meta.manifest)? else {
+            return Ok(());
+        };
+        let plain_size = usize::try_from(meta.plain_size).context("attachment too large")?;
+        let bytes = blob::decrypt_blob_bytes(&meta.manifest, &encrypted, &meta.key, plain_size)?;
+        let name = if name.trim().is_empty() {
+            meta.name.as_str()
+        } else {
+            name
+        };
+        self.stage_downloaded_attachment(hash, name, &bytes)
+    }
+
+    fn stage_downloaded_attachment(&mut self, hash: &str, name: &str, bytes: &[u8]) -> Result<()> {
+        let hash = blob::normalize_hash_hex(hash, "attachment hash")?;
+        let directory = self.data_dir.join("attachments");
+        std::fs::create_dir_all(&directory)?;
+        let path = directory.join(format!("{hash}.bin"));
+        std::fs::write(&path, bytes)?;
+        let name = if name.trim().is_empty() {
+            "attachment".to_owned()
+        } else {
+            name.trim().to_owned()
+        };
+        platform::set_pending_attachment_save(name, path);
+        self.status = format!(
+            "Attachment downloaded ({}); choose a destination",
+            attachment_size_label(bytes.len() as u64)
+        );
+        Ok(())
+    }
+
     fn sync_active(&mut self) -> Result<()> {
         let room_id = self
             .active_room()
@@ -1594,6 +2950,7 @@ impl Engine {
         }
 
         let after = self.sync_cursors.get(room_id).copied().unwrap_or(0);
+        let proxy = self.proxy();
         let mut synced = 0usize;
         let mut reached = 0usize;
         let mut errors = Vec::new();
@@ -1605,6 +2962,8 @@ impl Engine {
                     after,
                     limit,
                 }],
+                types: Vec::new(),
+                proxy: proxy.clone(),
                 timeout: Some(Duration::from_secs(30)),
             };
             match self
@@ -1614,9 +2973,9 @@ impl Engine {
                 Ok(envelopes) => {
                     reached += 1;
                     synced += envelopes.len();
-                    self.advance_sync_cursor(room_id, &envelopes);
-                    for envelope in envelopes {
-                        let _ = self.pool.put(&envelope);
+                    match self.ingest_envelopes(&envelopes) {
+                        Ok(()) => self.advance_sync_cursor(room_id, &envelopes),
+                        Err(error) => errors.push(format!("apply failed: {error}")),
                     }
                 }
                 Err(error) => errors.push(format!("{relay}: {error}")),
@@ -1659,6 +3018,15 @@ impl Engine {
         }
     }
 
+    fn ingest_envelopes(&self, envelopes: &[Envelope]) -> Result<()> {
+        if envelopes.is_empty() {
+            return Ok(());
+        }
+        let refs: Vec<&Envelope> = envelopes.iter().collect();
+        self.pool.put_batch(&refs)?;
+        Ok(())
+    }
+
     fn exchange(&mut self, offers: Vec<Envelope>, room_pub: &str) -> Result<usize> {
         let node = self.node()?.clone();
         if self.config.relays.is_empty() {
@@ -1666,6 +3034,7 @@ impl Engine {
         }
         let after = self.sync_cursors.get(room_pub).copied().unwrap_or(0);
         self.advance_sync_cursor(room_pub, &offers);
+        let proxy = self.proxy();
         let mut total = 0usize;
         let mut reached = 0usize;
         let mut errors = Vec::new();
@@ -1677,6 +3046,8 @@ impl Engine {
                     after,
                     limit: 500,
                 }],
+                types: Vec::new(),
+                proxy: proxy.clone(),
                 timeout: Some(Duration::from_secs(30)),
             };
             match self
@@ -1686,10 +3057,8 @@ impl Engine {
                 Ok(envelopes) => {
                     reached += 1;
                     total += envelopes.len();
+                    self.ingest_envelopes(&envelopes)?;
                     self.advance_sync_cursor(room_pub, &envelopes);
-                    for envelope in envelopes {
-                        let _ = self.pool.put(&envelope);
-                    }
                 }
                 Err(error) => errors.push(format!("{relay}: {error}")),
             }
@@ -1721,7 +3090,13 @@ impl Engine {
         let committed = self.committed_eids(&room.pub_key);
         let pending = self.pool.get_pending(
             &room.pub_key,
-            &["room.message", "room.join", "room.leave", "room.invite"],
+            &[
+                "room.message",
+                "room.blob",
+                "room.join",
+                "room.leave",
+                "room.invite",
+            ],
             100,
         )?;
         let mut seen = HashSet::new();
@@ -1735,86 +3110,110 @@ impl Engine {
             let inner_ts = innermost(&entry.env).d.ts;
             timestamp = timestamp.max(inner_ts).max(timestamp.saturating_add(1));
             let commit = wrap_commit((*entry.env).clone(), &room_key, timestamp)?;
-            let _ = self.pool.put(&commit);
             offers.push(commit);
         }
         if offers.is_empty() {
             return Ok(0);
         }
+        let refs: Vec<&Envelope> = offers.iter().collect();
+        self.pool.put_batch(&refs)?;
         let count = offers.len();
         self.exchange(offers, &room.pub_key)?;
         Ok(count)
     }
 
-    fn snapshot(&self) -> Snapshot {
+    fn snapshot(&mut self) -> Snapshot {
         let node_pub = self
             .config
             .identity
             .as_ref()
             .map(|node| node.sig.pub_key.clone());
-        let active = self.active_room();
+        let active = self.active_room().cloned();
         let blocked: HashSet<String> = self
             .pool
             .get_blocklist()
             .map(|entries| entries.into_iter().map(|entry| entry.0).collect())
             .unwrap_or_default();
+        let search = self.search.clone();
+        let read_marks = self.config.read_marks.clone();
+        let room_configs = self.config.rooms.clone();
+        let active_id = active.as_ref().map(|room| room.pub_key.as_str());
+        let active_dm = self.active_dm.clone();
 
-        let rooms = self
-            .config
-            .rooms
+        let rooms = room_configs
             .iter()
-            .filter(|room| {
-                self.search.is_empty() || room.name.to_lowercase().contains(&self.search)
-            })
+            .filter(|room| search.is_empty() || room.name.to_lowercase().contains(&search))
             .map(|room| {
-                let is_active = active
-                    .map(|active| active.pub_key == room.pub_key)
-                    .unwrap_or(false);
-                let mark = self
-                    .config
-                    .read_marks
-                    .get(&room.pub_key)
-                    .copied()
-                    .unwrap_or(0);
-                let mut preview = String::new();
-                let mut time_label = String::new();
-                let mut latest_ts = 0u64;
-                let mut unread_ids = HashSet::new();
-                if let Ok(entries) = self.pool.get_room_channel(&room.pub_key, 1) {
-                    for entry in entries {
-                        let inner = innermost(&entry.env);
-                        if inner.d.t != "room.message" {
-                            continue;
-                        }
-                        let body = message_body(inner);
-                        let from_self = node_pub.as_deref() == Some(inner.d.n.as_str());
-                        if !from_self && !blocked.contains(&inner.d.n) && inner.d.ts > mark {
-                            unread_ids.insert(message_key(&inner.d.n, inner.d.ts, &body));
-                        }
-                        if inner.d.ts > latest_ts {
-                            latest_ts = inner.d.ts;
-                            preview = preview_text(&body);
-                            time_label = clock(inner.d.ts);
-                        }
-                    }
-                }
+                let is_active = active_id == Some(room.pub_key.as_str());
+                let mark = read_marks.get(&room.pub_key).copied().unwrap_or(0);
+                let summary = self.room_summary(&room.pub_key, &blocked, node_pub.as_deref(), mark);
                 RoomView {
                     room_id: room.pub_key.clone(),
                     display_name: room.name.clone(),
                     initial: initial(&room.name),
-                    selected: is_active,
+                    selected: is_active && active_dm.is_none(),
                     has_key: room.room_identity.is_some(),
-                    preview,
-                    time_label,
-                    unread: if is_active {
-                        0
-                    } else {
-                        unread_ids.len() as i32
-                    },
+                    preview: summary.preview,
+                    time_label: summary.time_label,
+                    unread: if is_active { 0 } else { summary.unread },
                     member_count: 0,
                 }
             })
             .collect();
+
+        let mut dm_rows: Vec<DmRowView> = self
+            .config
+            .dm_contacts
+            .iter()
+            .map(|contact| {
+                let thread = self.dm_threads.get(&contact.sig_pub);
+                let selected = active_dm.as_deref() == Some(contact.sig_pub.as_str());
+                DmRowView {
+                    peer_id: contact.sig_pub.clone(),
+                    display_name: contact.name.clone(),
+                    initial: initial(&contact.name),
+                    preview: thread
+                        .map(|thread| thread.preview.clone())
+                        .unwrap_or_default(),
+                    time_label: thread
+                        .map(|thread| thread.time_label.clone())
+                        .unwrap_or_default(),
+                    unread: if selected {
+                        0
+                    } else {
+                        thread.map(|thread| thread.unread).unwrap_or(0)
+                    },
+                    selected,
+                }
+            })
+            .collect();
+        dm_rows.sort_by(|a, b| {
+            let a_ts = self
+                .dm_threads
+                .get(&a.peer_id)
+                .map(|thread| thread.latest_ts)
+                .unwrap_or(0);
+            let b_ts = self
+                .dm_threads
+                .get(&b.peer_id)
+                .map(|thread| thread.latest_ts)
+                .unwrap_or(0);
+            b_ts.cmp(&a_ts)
+                .then_with(|| a.display_name.cmp(&b.display_name))
+        });
+        let (active_dm_name, active_dm_initial, active_dm_key) = active_dm
+            .as_deref()
+            .map(|peer| {
+                let name = self
+                    .config
+                    .dm_contacts
+                    .iter()
+                    .find(|contact| contact.sig_pub == peer)
+                    .map(|contact| contact.name.clone())
+                    .unwrap_or_else(|| short_key(peer));
+                (name.clone(), initial(&name), short_key(peer))
+            })
+            .unwrap_or_default();
 
         let mut messages: Vec<MessageView> = Vec::new();
         let mut members_label = String::new();
@@ -1840,82 +3239,12 @@ impl Engine {
                     }
                 );
             }
-            if let Ok(entries) = self.pool.get_room_channel(&room.pub_key, 1) {
-                let deleted: HashSet<String> = entries
-                    .iter()
-                    .filter_map(|entry| {
-                        let inner = innermost(&entry.env);
-                        if inner.d.t != "room.delete" {
-                            return None;
-                        }
-                        inner
-                            .d
-                            .c
-                            .as_ref()
-                            .and_then(|content| content.get("target"))
-                            .and_then(|value| value.as_str())
-                            .map(str::to_owned)
-                    })
-                    .collect();
-                let mut best: HashMap<String, (u8, MessageView, u64)> = HashMap::new();
-                for entry in entries {
-                    let inner = innermost(&entry.env);
-                    if inner.d.t != "room.message" || blocked.contains(&inner.d.n) {
-                        continue;
-                    }
-                    let body = message_body(&inner);
-                    let event_id = eid(&entry.env);
-                    if deleted.contains(&event_id) {
-                        continue;
-                    }
-                    let layer = depth(&entry.env);
-                    let key = message_key(&inner.d.n, inner.d.ts, &body);
-                    let view = MessageView {
-                        eid: event_id,
-                        author: short_key(&inner.d.n),
-                        author_id: inner.d.n.clone(),
-                        author_initial: initial(&inner.d.n),
-                        body,
-                        clock: clock(inner.d.ts),
-                        mine: node_pub.as_deref() == Some(inner.d.n.as_str()),
-                        committed: layer >= 2,
-                        status: if layer >= 2 {
-                            "sent".to_owned()
-                        } else {
-                            "sending".to_owned()
-                        },
-                        day_label: day_label(inner.d.ts),
-                        new_day: false,
-                        grouped: false,
-                    };
-                    let replace = best
-                        .get(&key)
-                        .map(|(existing_depth, _, existing_ts)| {
-                            (layer, inner.d.ts) > (*existing_depth, *existing_ts)
-                        })
-                        .unwrap_or(true);
-                    if replace {
-                        best.insert(key, (layer, view, inner.d.ts));
-                    }
-                }
-                let mut ordered: Vec<(u64, MessageView)> =
-                    best.into_values().map(|(_, view, ts)| (ts, view)).collect();
-                ordered.sort_by_key(|(ts, _)| *ts);
-                let skip = ordered.len().saturating_sub(MAX_VISIBLE_MESSAGES);
-                let mut previous_day = String::new();
-                let mut previous_author = String::new();
-                messages = ordered
-                    .into_iter()
-                    .skip(skip)
-                    .map(|(_, mut view)| {
-                        view.new_day = view.day_label != previous_day;
-                        view.grouped = !view.new_day && previous_author == view.author_id;
-                        previous_day = view.day_label.clone();
-                        previous_author = view.author_id.clone();
-                        view
-                    })
-                    .collect();
+            if active_dm.is_none() {
+                messages = self.room_messages(&room.pub_key, &blocked, node_pub.as_deref());
             }
+        }
+        if let Some(peer) = active_dm.as_deref() {
+            messages = self.dm_message_views(peer, node_pub.as_deref(), &active_dm_name);
         }
 
         let identity_initial = node_pub
@@ -2004,6 +3333,12 @@ impl Engine {
                 .map(|url| RelayView { url: url.clone() })
                 .collect(),
             blocked: blocked_views,
+            socks5: self.config.socks5.clone().unwrap_or_default(),
+            dm_rows,
+            active_dm: active_dm.unwrap_or_default(),
+            active_dm_name,
+            active_dm_initial,
+            active_dm_key,
             host_running,
             host_auto_start: self
                 .config
@@ -2064,6 +3399,16 @@ pub fn run(data_dir: PathBuf, commands: Receiver<Command>, updates: Sender<Snaps
                 }
                 if !engine.locked
                     && engine.config.identity.is_some()
+                    && engine.active_dm.is_some()
+                    && !engine.config.relays.is_empty()
+                {
+                    if let Err(error) = engine.sync_dms_with(false) {
+                        eprintln!("[toloo] direct-message sync failed: {error:#}");
+                    }
+                    changed = true;
+                }
+                if !engine.locked
+                    && engine.config.identity.is_some()
                     && !engine.config.relays.is_empty()
                     && engine.last_background_sync.elapsed() >= BACKGROUND_SYNC_INTERVAL
                 {
@@ -2080,6 +3425,12 @@ pub fn run(data_dir: PathBuf, commands: Receiver<Command>, updates: Sender<Snaps
                         engine.background_sync_index = engine.background_sync_index.wrapping_add(1);
                         if let Err(error) = engine.sync_room_quiet(&room_id, 200) {
                             eprintln!("[toloo] background sync failed: {error:#}");
+                        }
+                        changed = true;
+                    }
+                    if engine.active_dm.is_none() && !engine.config.dm_contacts.is_empty() {
+                        if let Err(error) = engine.sync_dms_with(false) {
+                            eprintln!("[toloo] background DM sync failed: {error:#}");
                         }
                         changed = true;
                     }
@@ -2128,6 +3479,122 @@ fn message_body(inner: &Envelope) -> String {
         .to_owned()
 }
 
+fn dm_blob_meta(content: &serde_json::Value) -> Option<DmBlobMeta> {
+    let manifest = BlobManifest {
+        hash: content.get("hash")?.as_str()?.to_owned(),
+        size: content.get("size")?.as_u64()?,
+        piece_size: content.get("piece_size")?.as_u64()?,
+        pieces: content
+            .get("pieces")?
+            .as_array()?
+            .iter()
+            .map(|piece| piece.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?,
+    };
+    manifest.validate().ok()?;
+    let plain_size = content.get("plain_size")?.as_u64()?;
+    if plain_size == 0 {
+        return None;
+    }
+    let key: [u8; 32] = base64url::decode(content.get("blob_key")?.as_str()?)
+        .ok()?
+        .try_into()
+        .ok()?;
+    Some(DmBlobMeta {
+        hash: manifest.hash.clone(),
+        name: content
+            .get("name")
+            .and_then(|value| value.as_str())
+            .unwrap_or("attachment")
+            .to_owned(),
+        mime: content
+            .get("mime")
+            .and_then(|value| value.as_str())
+            .unwrap_or("application/octet-stream")
+            .to_owned(),
+        plain_size,
+        manifest,
+        key,
+    })
+}
+
+fn room_blob_manifest(inner: &Envelope) -> Option<BlobManifest> {
+    let content = inner.d.c.as_ref()?;
+    let manifest = BlobManifest {
+        hash: content.get("hash")?.as_str()?.to_owned(),
+        size: content.get("size")?.as_u64()?,
+        piece_size: content.get("piece_size")?.as_u64()?,
+        pieces: content
+            .get("pieces")?
+            .as_array()?
+            .iter()
+            .map(|piece| piece.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?,
+    };
+    manifest.validate().ok()?;
+    Some(manifest)
+}
+
+fn room_blob_meta(inner: &Envelope) -> Option<(String, String, String, u64)> {
+    let content = inner.d.c.as_ref()?;
+    let manifest = room_blob_manifest(inner)?;
+    let name = content
+        .get("name")
+        .and_then(|value| value.as_str())
+        .unwrap_or("attachment")
+        .to_owned();
+    let mime = content
+        .get("mime")
+        .and_then(|value| value.as_str())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    Some((manifest.hash, name, mime, manifest.size))
+}
+
+fn read_attachment_file(
+    name: &str,
+    mime: &str,
+    path: &std::path::Path,
+    temporary: bool,
+) -> Result<(String, String, Vec<u8>)> {
+    let size = std::fs::metadata(path)
+        .with_context(|| format!("reading {}", path.display()))?
+        .len();
+    if size == 0 {
+        bail!("Attachment is empty");
+    }
+    if size > platform::MAX_ATTACHMENT_BYTES {
+        bail!("Attachment is too large (max 16 MiB)");
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    if temporary {
+        std::fs::remove_file(path).ok();
+    }
+    let name: String = name.trim().chars().take(256).collect();
+    let name = if name.is_empty() {
+        "attachment".to_owned()
+    } else {
+        name
+    };
+    let mime: String = mime.trim().chars().take(128).collect();
+    let mime = if mime.is_empty() {
+        "application/octet-stream".to_owned()
+    } else {
+        mime
+    };
+    Ok((name, mime, bytes))
+}
+
+fn attachment_size_label(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 fn message_key(author: &str, timestamp: u64, body: &str) -> String {
     format!("{author}\u{1f}{timestamp}\u{1f}{body}")
 }
@@ -2167,6 +3634,32 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn wait_until_after(timestamp: u64) {
+    while now_ms() <= timestamp {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn private_cipher_from_value(value: &serde_json::Value) -> Result<PrivateCiphertextV2> {
+    Ok(PrivateCiphertextV2 {
+        from: value
+            .get("from")
+            .and_then(|value| value.as_str())
+            .context("missing cipher.from")?
+            .to_owned(),
+        salt: value
+            .get("salt")
+            .and_then(|value| value.as_str())
+            .context("missing cipher.salt")?
+            .to_owned(),
+        encrypted: value
+            .get("encrypted")
+            .and_then(|value| value.as_str())
+            .context("missing cipher.encrypted")?
+            .to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2184,6 +3677,23 @@ mod tests {
         let mut engine = Engine::load(dir.clone(), None).expect("engine load");
         engine.passphrase = Some("test passphrase".to_owned());
         (engine, dir)
+    }
+
+    #[test]
+    fn stores_and_clears_socks5_proxy() {
+        let (mut engine, dir) = temp_engine();
+        engine
+            .handle(Command::SetSocks5("127.0.0.1:9050".to_owned()))
+            .unwrap();
+        assert_eq!(engine.snapshot().socks5, "socks5://127.0.0.1:9050");
+        assert!(engine
+            .handle(Command::SetSocks5("bad/proxy".to_owned()))
+            .is_err());
+        engine.handle(Command::SetSocks5(String::new())).unwrap();
+        assert!(engine.snapshot().socks5.is_empty());
+
+        drop(engine);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2227,6 +3737,123 @@ mod tests {
             ..public
         };
         assert_eq!(room_class_for(&owned), RoomClass::Personal);
+
+        drop(engine);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn native_dm_round_trip_with_ack_and_auto_contact() {
+        let (mut alice, alice_dir) = temp_engine();
+        alice.handle(Command::CreateIdentity).unwrap();
+        let alice_node = alice.node().unwrap().clone();
+        let (mut bob, bob_dir) = temp_engine();
+        bob.handle(Command::CreateIdentity).unwrap();
+        let bob_node = bob.node().unwrap().clone();
+
+        alice
+            .add_dm_contact(&bob_node.sig.pub_key, &bob_node.enc.pub_key, "Bob")
+            .unwrap();
+        alice.send_dm("secret").unwrap();
+        assert_eq!(alice.snapshot().active_dm, bob_node.sig.pub_key);
+
+        let outgoing = alice
+            .pool
+            .get_private(&alice_node.sig.pub_key)
+            .unwrap()
+            .into_iter()
+            .find(|entry| depth(&entry.env) == 1 && innermost(&entry.env).d.t == "private.message")
+            .expect("outgoing private message")
+            .env
+            .clone();
+        bob.pool.put(&outgoing).unwrap();
+        bob.refresh_dms().unwrap();
+        let bob_thread = bob
+            .dm_threads
+            .get(&alice_node.sig.pub_key)
+            .expect("received thread");
+        assert_eq!(bob_thread.messages[0].body, "secret");
+        assert_eq!(bob_thread.unread, 1);
+        assert!(bob
+            .config
+            .dm_contacts
+            .iter()
+            .any(|contact| contact.sig_pub == alice_node.sig.pub_key));
+        bob.select_dm(&alice_node.sig.pub_key).unwrap();
+        assert_eq!(
+            bob.dm_threads.get(&alice_node.sig.pub_key).unwrap().unread,
+            0
+        );
+
+        let ack = bob
+            .pool
+            .get_private(&bob_node.sig.pub_key)
+            .unwrap()
+            .into_iter()
+            .find(|entry| depth(&entry.env) == 2 && innermost(&entry.env).d.t == "private.message")
+            .expect("private ack")
+            .env
+            .clone();
+        alice.pool.put(&ack).unwrap();
+        alice.refresh_dms().unwrap();
+        let delivered = alice
+            .dm_threads
+            .get(&bob_node.sig.pub_key)
+            .expect("sent thread");
+        assert_eq!(delivered.messages[0].depth, 2);
+
+        let snapshot = alice.snapshot();
+        assert_eq!(snapshot.messages.len(), 1);
+        assert_eq!(snapshot.messages[0].body, "secret");
+        assert_eq!(snapshot.messages[0].status, "delivered");
+        assert!(snapshot
+            .dm_rows
+            .iter()
+            .any(|row| row.peer_id == bob_node.sig.pub_key));
+
+        drop(alice);
+        drop(bob);
+        let _ = std::fs::remove_dir_all(alice_dir);
+        let _ = std::fs::remove_dir_all(bob_dir);
+    }
+
+    #[test]
+    fn snapshot_reuses_room_windows_and_refreshes_after_new_messages() {
+        let (mut engine, dir) = temp_engine();
+        engine.handle(Command::CreateIdentity).unwrap();
+        engine
+            .handle(Command::CreateRoom("Cache".to_owned()))
+            .unwrap();
+        let room_id = engine.config.rooms[0].pub_key.clone();
+        engine
+            .handle(Command::SendMessage("one".to_owned()))
+            .unwrap();
+
+        let first = engine.snapshot();
+        assert_eq!(first.messages.len(), 1);
+        let version = engine.pool.room_version(&room_id);
+        let window = engine.room_windows.get(&room_id).expect("cached window");
+        assert_eq!(window.version, version);
+        assert_eq!(
+            engine.room_summaries.get(&room_id).unwrap().version,
+            version
+        );
+        let last_used = window.last_used;
+
+        let second = engine.snapshot();
+        assert_eq!(second.messages.len(), 1);
+        let window = engine.room_windows.get(&room_id).expect("cached window");
+        assert_eq!(window.version, version);
+        assert!(window.last_used > last_used);
+
+        engine
+            .handle(Command::SendMessage("two".to_owned()))
+            .unwrap();
+        let third = engine.snapshot();
+        assert_eq!(third.messages.len(), 2);
+        let window = engine.room_windows.get(&room_id).expect("cached window");
+        assert!(window.version > version);
+        assert_eq!(window.messages.len(), 2);
 
         drop(engine);
         let _ = std::fs::remove_dir_all(dir);
@@ -2324,7 +3951,7 @@ mod tests {
             .handle(Command::SendMessage("my own message".to_owned()))
             .unwrap();
         engine.handle(Command::SelectRoom(room_a)).unwrap();
-        let unread = |engine: &Engine| {
+        let unread = |engine: &mut Engine| {
             engine
                 .snapshot()
                 .rooms
@@ -2333,7 +3960,7 @@ mod tests {
                 .map(|room| room.unread)
                 .unwrap_or(-1)
         };
-        assert_eq!(unread(&engine), 0);
+        assert_eq!(unread(&mut engine), 0);
 
         let room_identity = engine.config.rooms[1]
             .room_identity
@@ -2354,7 +3981,7 @@ mod tests {
         let draft = make_room_message(&peer, &room_b, 1, "hello from a peer", vec![]).unwrap();
         let commit = wrap_commit(draft, &room_identity, now_ms() + 1000).unwrap();
         engine.pool.put(&commit).unwrap();
-        assert_eq!(unread(&engine), 1);
+        assert_eq!(unread(&mut engine), 1);
 
         drop(engine);
         let _ = std::fs::remove_dir_all(dir);
@@ -2525,6 +4152,135 @@ mod tests {
 
         drop(engine);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sends_and_downloads_room_attachment() {
+        let (mut engine, dir) = temp_engine();
+        engine.handle(Command::CreateIdentity).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        engine
+            .handle(Command::StartHost {
+                port,
+                proto: "ws".to_owned(),
+            })
+            .unwrap();
+        for _ in 0..40 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        engine
+            .handle(Command::AddRelay(format!("ws://127.0.0.1:{port}")))
+            .unwrap();
+        engine.create_room("Files").unwrap();
+
+        let payload = b"native attachment payload";
+        let source = dir.join("source.bin");
+        std::fs::write(&source, payload).unwrap();
+        engine
+            .handle(Command::SendAttachment {
+                name: "notes.bin".to_owned(),
+                mime: "application/octet-stream".to_owned(),
+                path: source.clone(),
+                temporary: false,
+            })
+            .unwrap();
+
+        let snapshot = engine.snapshot();
+        let message = snapshot
+            .messages
+            .iter()
+            .find(|message| message.attachment_name == "notes.bin")
+            .expect("attachment message");
+        assert_eq!(message.attachment_size, "25 B");
+        assert_eq!(message.attachment_mime, "application/octet-stream");
+        assert!(!message.attachment_hash.is_empty());
+
+        let hash = message.attachment_hash.clone();
+        engine.download_attachment(&hash, "notes.bin").unwrap();
+        let (name, path) = crate::platform::take_pending_attachment_save().expect("pending save");
+        assert_eq!(name, "notes.bin");
+        assert_eq!(std::fs::read(&path).unwrap(), payload);
+        std::fs::remove_file(path).ok();
+
+        engine.handle(Command::StopHost).unwrap();
+        drop(engine);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sends_and_downloads_encrypted_dm_attachment() {
+        let (mut alice, alice_dir) = temp_engine();
+        alice.handle(Command::CreateIdentity).unwrap();
+        let alice_node = alice.node().unwrap().clone();
+        let (mut bob, bob_dir) = temp_engine();
+        bob.handle(Command::CreateIdentity).unwrap();
+        let bob_node = bob.node().unwrap().clone();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        alice
+            .handle(Command::StartHost {
+                port,
+                proto: "ws".to_owned(),
+            })
+            .unwrap();
+        for _ in 0..40 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let relay = format!("ws://127.0.0.1:{port}");
+        alice.handle(Command::AddRelay(relay.clone())).unwrap();
+        bob.handle(Command::AddRelay(relay)).unwrap();
+        alice
+            .add_dm_contact(&bob_node.sig.pub_key, &bob_node.enc.pub_key, "Bob")
+            .unwrap();
+
+        let payload = b"encrypted dm attachment payload";
+        let source = alice_dir.join("dm-source.bin");
+        std::fs::write(&source, payload).unwrap();
+        alice
+            .handle(Command::SendAttachment {
+                name: "secret.txt".to_owned(),
+                mime: "text/plain".to_owned(),
+                path: source,
+                temporary: false,
+            })
+            .unwrap();
+
+        bob.sync_dms_with(false).unwrap();
+        bob.select_dm(&alice_node.sig.pub_key).unwrap();
+        let snapshot = bob.snapshot();
+        let message = snapshot
+            .messages
+            .iter()
+            .find(|message| message.attachment_name == "secret.txt")
+            .expect("DM attachment message");
+        assert_eq!(
+            message.attachment_size,
+            attachment_size_label(payload.len() as u64)
+        );
+        assert_eq!(message.attachment_mime, "text/plain");
+
+        let hash = message.attachment_hash.clone();
+        bob.download_attachment(&hash, "secret.txt").unwrap();
+        let (name, path) = crate::platform::take_pending_attachment_save().expect("pending save");
+        assert_eq!(name, "secret.txt");
+        assert_eq!(std::fs::read(&path).unwrap(), payload);
+        std::fs::remove_file(path).ok();
+
+        alice.handle(Command::StopHost).unwrap();
+        drop(alice);
+        drop(bob);
+        let _ = std::fs::remove_dir_all(alice_dir);
+        let _ = std::fs::remove_dir_all(bob_dir);
     }
 
     #[test]
@@ -2717,6 +4473,64 @@ mod tests {
             let commit = wrap_commit(draft, &room_identity, now_ms()).unwrap();
             engine.pool.put(&commit).unwrap();
         }
+        let (manifest, _) = blob::split_blob(b"fixture attachment", 64).unwrap();
+        let blob = make_room_blob(
+            &peer,
+            &room_id,
+            1,
+            &manifest,
+            Some("text/plain"),
+            Some("field-notes.txt"),
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let blob_id = eid(&blob);
+        engine
+            .pool
+            .put(&wrap_commit(blob, &room_identity, now_ms()).unwrap())
+            .unwrap();
+        let draft =
+            make_room_message(&peer, &room_id, 1, "field-notes.txt", vec![blob_id]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        engine
+            .pool
+            .put(&wrap_commit(draft, &room_identity, now_ms()).unwrap())
+            .unwrap();
+
+        let me = engine.config.identity.clone().expect("fixture identity");
+        engine.config.dm_contacts.push(DmContactConfig {
+            sig_pub: peer.sig.pub_key.clone(),
+            enc_pub: peer.enc.pub_key.clone(),
+            name: "Mira".to_owned(),
+        });
+        for (incoming, body) in [
+            (true, "Are you on the encrypted line?"),
+            (false, "Yes. Nobody else can read this."),
+            (true, "Good. Keep the relay quiet."),
+        ] {
+            let message = if incoming {
+                toloo_lib::events::make_private_message(
+                    &peer,
+                    &me.sig.pub_key,
+                    &me.enc.pub_key,
+                    body,
+                    vec![],
+                )
+            } else {
+                toloo_lib::events::make_private_message(
+                    &me,
+                    &peer.sig.pub_key,
+                    &peer.enc.pub_key,
+                    body,
+                    vec![],
+                )
+            }
+            .unwrap();
+            engine.pool.put(&message).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        engine.refresh_dms().unwrap();
+
         engine.select_room(&room_id).unwrap();
         engine.save_config().unwrap();
     }

@@ -206,7 +206,8 @@ keypair per message, and HKDF info `"toloo-private-v0.2"`. v1 never
 provided forward secrecy against compromise of the recipient's long-term
 key (the ephemeral public key is stored with the ciphertext). New
 messages MUST use v2; implementations MAY decrypt v1 for stored history.
-Test vector §E.7 remains a v1 vector.
+Test vectors §E.7.3–§E.7.4 cover v2; §E.7.1–§E.7.2 remain for v1 decrypt
+compatibility.
 
 ## 3.6. Proof-of-Work
 

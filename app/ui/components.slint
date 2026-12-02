@@ -12,6 +12,7 @@ export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <brush> tint: Theme.text-2;
     in property <length> button-size: 36px;
+    in property <bool> enabled: true;
     callback clicked();
 
     width: button-size;
@@ -28,6 +29,7 @@ export component IconButton inherits Rectangle {
         tint: root.tint;
     }
     touch := TouchArea {
+        enabled: root.enabled;
         clicked => { root.clicked(); }
     }
 }

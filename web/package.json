@@ -1,15 +1,16 @@
 {
   "name": "toloo-web",
   "private": true,
-  "version": "0.1.12",
+  "version": "0.1.13",
   "type": "module",
   "scripts": {
     "assets": "node ../assets/generate.mjs",
     "wasm": "node scripts/build-wasm.mjs",
     "dev": "npm run assets && npm run wasm && vite",
-    "build": "npm run assets && npm run wasm && tsc --noEmit && vite build",
+    "build": "npm run assets && npm run wasm && tsc --noEmit && vite build && node scripts/build-sw.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "node e2e/run.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -66,14 +66,21 @@ Frames are carried directly on the carrier channel. There is no
 application-layer encryption layer:
 
 - **WebSocket**: Each WebSocket message is one frame. Text messages carry
-  JSON (envelopes or errors). Binary messages carry binary pieces:
-  first byte `0x01`, then 32-byte SHA-256 piece hash, then piece data.
-- **HTTP**: Request/response bodies carry JSON. Binary piece transfers use
-  `Content-Type: application/octet-stream` with the 32-byte piece hash
-  prepended.
+  JSON (envelopes, responses, errors, and the `{"done":true}` terminator).
+  Binary messages are piece frames:
+  - `0x01 || piece_hash[32] || piece_data` — one blob piece (download).
+  - `0x02 || u32be(meta_len) || blob.push envelope JSON || 0x01 ||
+    piece_hash[32] || piece_data` — one signed blob upload.
+- **HTTP**: JSON request/response bodies use `application/json`. A piece
+  download is one `0x01` frame in an `application/octet-stream` response.
+  An upload is one `0x02` frame in an `application/octet-stream` request;
+  the response is a JSON acknowledgement. A blob-hash `blob.fetch` returns
+  a JSON piece list rather than binary bodies.
 
-The receiver of a binary piece verifies `SHA-256(piece_data) == piece_hash`.
-See [11#blob-piece-storage] for the piece model.
+The receiver of a binary piece verifies `SHA-256(piece_data) == piece_hash`
+and, for uploads, verifies the embedded `blob.push` envelope and manifest
+before storing the piece. See [10#blob-upload] and
+[11#blob-piece-storage] for the upload policy and piece model.
 
 ## 9.5. Node Introduction
 

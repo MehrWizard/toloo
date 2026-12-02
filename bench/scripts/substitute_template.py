@@ -39,6 +39,8 @@ PLAT_COLORS = {
 # Each entry: (display name, criterion id, tooltip/operation text).
 MEASURED = {
     'CANONICAL': [
+        ('IRC', 'protocol_canonical/irc', 'IRC PRIVMSG line serialization'),
+        ('XMPP', 'protocol_canonical/xmpp', 'XMPP message stanza XML serialization'),
         ('Matrix', 'protocol_canonical/matrix', 'Matrix event canonical JSON (ruma)'),
         ('Nostr', 'protocol_canonical/nostr', 'Nostr event JSON serialization'),
     ],
@@ -47,11 +49,15 @@ MEASURED = {
         ('Nostr', 'protocol_verify/nostr', 'Nostr event id + Schnorr verify'),
     ],
     'PARSE': [
+        ('IRC', 'protocol_parse/irc', 'IRC PRIVMSG line parse'),
+        ('XMPP', 'protocol_parse/xmpp', 'XMPP message stanza XML parse'),
         ('Matrix', 'protocol_parse/matrix', 'Matrix canonical JSON parse'),
         ('Signal', 'protocol_parse/signal', 'Signal protobuf message parse'),
         ('Nostr', 'protocol_parse/nostr', 'Nostr event JSON parse'),
     ],
     'BUILD': [
+        ('IRC', 'protocol_build/irc', 'IRC PRIVMSG line construction'),
+        ('XMPP', 'protocol_build/xmpp', 'XMPP message stanza construction'),
         ('Matrix', 'protocol_build/matrix', 'Matrix event sign (canonical JSON + ed25519)'),
         ('Nostr', 'protocol_build/nostr', 'Nostr event id + Schnorr sign'),
     ],
@@ -61,10 +67,14 @@ MEASURED = {
     ],
 }
 MEASURED_COLORS = {
+    'IRC': '#34d399',
+    'XMPP': '#fbbf24',
     'Matrix': '#a78bfa',
     'Signal': '#60a5fa',
     'Nostr': '#fb923c',
+    'MLS': '#e879f9',
 }
+DIRECT_NAMES = {'IRC', 'XMPP'}
 EST_TAG = ' <span class="proto-est">est</span>'
 
 def fmt_ns(ns):
@@ -85,7 +95,7 @@ def log_scale(values):
     """Log-scale width function; keeps small ratios readable next to huge ones."""
     vals = [v for v in values if v > 0]
     if not vals:
-        return lambda _ns: 0.0
+        return lambda _: 0.0
     min_ns, max_ns = min(vals), max(vals)
     max_ratio = max_ns / min_ns if min_ns > 0 else 1
     log_max = math.log10(max_ratio + 1) if max_ratio > 1 else 1
@@ -164,8 +174,9 @@ def compute_proto_vars(data):
             if ns > 0:
                 measured.append((name, ns, op))
         measured_names = {name for name, _, _ in measured}
+        direct = {name: (ns, op) for name, ns, op in measured if name in DIRECT_NAMES}
 
-        estimate_names = ['IRC', 'XMPP']
+        estimate_names = [name for name in ['IRC', 'XMPP'] if name not in measured_names]
         if 'Matrix' not in measured_names:
             estimate_names.append('MATRIX')
 
@@ -175,20 +186,28 @@ def compute_proto_vars(data):
 
         vars[f'PROTO_{prefix}_TOLOO_NS'] = f"{toloo_ns:,.0f}"
         vars[f'PROTO_{prefix}_TOLOO_PCT'] = f"{log_pct(toloo_ns):.1f}%"
-        vars[f'PROTO_{prefix}_IRC_TAG'] = EST_TAG
-        vars[f'PROTO_{prefix}_XMPP_TAG'] = EST_TAG
 
         for ref_name in ['IRC', 'XMPP']:
-            ref_ns = refs.get(ref_name, 0)
-            _, color, label, parity_class = ratio_parts(ref_ns, toloo_ns, ref_name)
+            if ref_name in direct:
+                ref_ns, _ = direct[ref_name]
+                _, _, label, parity_class = ratio_parts(ref_ns, toloo_ns)
+                color = MEASURED_COLORS[ref_name]
+                tag = ''
+            else:
+                ref_ns = refs.get(ref_name, 0)
+                _, color, label, parity_class = ratio_parts(ref_ns, toloo_ns, ref_name)
+                tag = EST_TAG
             vars[f'PROTO_{prefix}_{ref_name}_NS'] = f"{ref_ns:,.0f}" if ref_ns > 0 else "N/A"
             vars[f'PROTO_{prefix}_{ref_name}_PCT'] = f"{log_pct(ref_ns):.1f}%"
             vars[f'PROTO_{prefix}_{ref_name}_COLOR'] = color
             vars[f'PROTO_{prefix}_{ref_name}_LABEL'] = label
             vars[f'PROTO_{prefix}_{ref_name}_PARITY_CLASS'] = parity_class
+            vars[f'PROTO_{prefix}_{ref_name}_TAG'] = tag
 
         rows = []
         for name, ns, op in measured:
+            if name in DIRECT_NAMES:
+                continue
             _, _, label, parity_class = ratio_parts(ns, toloo_ns)
             rows.append(proto_row_html(
                 card_label, name, ns, log_pct(ns), MEASURED_COLORS.get(name, 'var(--text)'),
@@ -306,6 +325,78 @@ def compute_private_card(data):
         + '\n'.join(sections) + '\n'
         '          </div>\n'
         f'          <p class="proto-note">{" · ".join(notes)}</p>\n'
+        '        </article>'
+    )
+
+def compute_mls_card(data):
+    """Room-commit card: Toloo envelope commit vs OpenMLS add-member commit."""
+    p = data.get('platforms', {}).get('protocols', {})
+
+    def mean(key):
+        return p.get(key, {}).get('mean_ns', 0)
+
+    toloo_commit = mean('protocol_mls/toloo_commit')
+    toloo_verify = mean('protocol_mls/toloo_verify_commit')
+    mls_add = mean('protocol_mls/openmls_add_member')
+    mls_merge = mean('protocol_mls/openmls_merge_commit')
+    if toloo_commit <= 0 or mls_add <= 0:
+        return ''
+
+    create_pct = log_scale([toloo_commit, mls_add])
+    apply_pct = log_scale([toloo_verify, mls_merge])
+
+    def toloo_row(label, ns, pct):
+        ns_str = f"{ns:,.0f}"
+        return (
+            f'            <div class="proto-row toloo">\n'
+            f'              <span class="proto-label">{label}</span>\n'
+            f'              <div class="proto-bar" role="img" aria-label="Room Commit, {label}: {ns_str} ns">\n'
+            f'                <div class="proto-fill toloo" style="width:{pct(ns):.1f}%"></div>\n'
+            f'              </div>\n'
+            f'              <span class="proto-val">{ns_str} ns</span>\n'
+            f'            </div>'
+        )
+
+    create_rows = [
+        '            <div class="proto-subhead" role="presentation">Create commit</div>',
+        toloo_row('Toloo', toloo_commit, create_pct),
+    ]
+    _, _, add_label, add_parity = ratio_parts(mls_add, toloo_commit)
+    create_rows.append(proto_row_html(
+        'Room Commit', 'MLS add', mls_add, create_pct(mls_add), MEASURED_COLORS['MLS'],
+        add_label, add_parity,
+        'OpenMLS add-member commit (proposal + Commit + Welcome)',
+    ))
+
+    apply_rows = []
+    if toloo_verify > 0 and mls_merge > 0:
+        apply_rows.append('            <div class="proto-subhead" role="presentation">Apply commit</div>')
+        apply_rows.append(toloo_row('Toloo', toloo_verify, apply_pct))
+        _, _, merge_label, merge_parity = ratio_parts(mls_merge, toloo_verify)
+        apply_rows.append(proto_row_html(
+            'Room Commit', 'MLS merge', mls_merge, apply_pct(mls_merge),
+            MEASURED_COLORS['MLS'], merge_label, merge_parity,
+            'OpenMLS merge of the staged commit',
+        ))
+
+    columns = [
+        '          <div class="proto-col">\n' + '\n'.join(create_rows) + '\n          </div>'
+    ]
+    if apply_rows:
+        columns.append(
+            '          <div class="proto-col">\n' + '\n'.join(apply_rows) + '\n          </div>'
+        )
+
+    return (
+        '        <article class="bench-card private-card" aria-labelledby="cat-mls">\n'
+        '          <div class="bench-top">\n'
+        '            <h3 id="cat-mls">Room Commit</h3>\n'
+        '          </div>\n'
+        '          <div class="private-grid">\n'
+        + '\n'.join(columns) + '\n'
+        '          </div>\n'
+        '          <p class="proto-note">OpenMLS add-member includes proposal, Commit, and Welcome; '
+        'Toloo verify checks the room-signed depth-2 chain, and MLS merge applies the staged commit.</p>\n'
         '        </article>'
     )
 
@@ -458,6 +549,9 @@ def main():
 
     # Cross-protocol private card
     vars['PRIVATE_CARD'] = compute_private_card(data)
+
+    # Cross-protocol room-commit card
+    vars['MLS_CARD'] = compute_mls_card(data)
 
     # Key results
     vars['KEY_RESULTS_ROWS'] = compute_key_results(data)

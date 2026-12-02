@@ -196,12 +196,32 @@ pub fn encrypt_private_v2_with_key(
     recipient_enc_pub: &str,
     pair_key: &[u8; 32],
 ) -> Result<PrivateCiphertextV2> {
-    let sender_pub = decode_key(sender_enc_pub, "sender enc pub")?;
-    let recipient_pub = decode_key(recipient_enc_pub, "recipient enc pub")?;
-
     let mut salt = [0u8; 32];
     getrandom::fill(&mut salt).expect("system RNG failure");
-    let salt_hash = message_salt_hash(&sender_pub, &recipient_pub, &salt);
+    encrypt_private_v2_with_key_and_salt(
+        content,
+        sender_enc_pub,
+        recipient_enc_pub,
+        pair_key,
+        &salt,
+    )
+}
+
+/// Deterministic-salt variant for test vectors.
+///
+/// Production callers MUST use a fresh random salt for every message; reusing
+/// a salt with the same pair key reuses the ChaCha20-Poly1305 nonce.
+#[doc(hidden)]
+pub fn encrypt_private_v2_with_key_and_salt(
+    content: &Value,
+    sender_enc_pub: &str,
+    recipient_enc_pub: &str,
+    pair_key: &[u8; 32],
+    salt: &[u8; 32],
+) -> Result<PrivateCiphertextV2> {
+    let sender_pub = decode_key(sender_enc_pub, "sender enc pub")?;
+    let recipient_pub = decode_key(recipient_enc_pub, "recipient enc pub")?;
+    let salt_hash = message_salt_hash(&sender_pub, &recipient_pub, salt);
     let (mut key, nonce) = message_key_from_pair(pair_key, &salt_hash);
 
     let mut plaintext_bytes = canonical_value_bytes(content)?;
@@ -210,7 +230,7 @@ pub fn encrypt_private_v2_with_key(
 
     Ok(PrivateCiphertextV2 {
         from: sender_enc_pub.to_owned(),
-        salt: base64url::encode(&salt),
+        salt: base64url::encode(salt),
         encrypted: base64url::encode(&plaintext_bytes),
     })
 }

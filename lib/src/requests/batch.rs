@@ -11,7 +11,10 @@ use tokio::time::{timeout_at, Instant};
 
 use crate::envelope::{innermost, verify_chain, verify_chains_batch};
 use crate::pool::Pool;
-use crate::requests::handlers::{error_bytes, handle_request, handle_request_verified};
+use crate::requests::handlers::{
+    error_bytes, handle_pool_exchange_batch, handle_request, handle_request_verified,
+    PoolExchangeRequest,
+};
 use crate::transport::server::RelayConfig;
 
 use crate::types::Envelope;
@@ -180,14 +183,42 @@ async fn process_batch(batch: Vec<BatchRequest>) {
     }
 }
 
-/// Process a batch of pool.exchange requests with optimized batch verification and put.
+/// Process a batch of pool.exchange requests with one merged offer batch.
+///
+/// Request signatures are already verified above. All offered chains are
+/// verified together and stored before any request's want is served, while
+/// each request keeps its own offered-ID exclusion set. Requests spanning
+/// different pool/config instances fall back to independent processing.
 async fn process_pool_exchange_batch(requests: Vec<BatchRequest>) {
-    // Request signatures are already verified as one batch above; offers are
-    // batch-verified per request inside the handler.
-    // Future optimization: merge offer arrays across requests for mega-batch.
-    for req in requests {
-        let result = handle_request_verified(req.envelope, &req.pool, &req.config).await;
-        let _ = req.response_tx.send(result);
+    let Some(first) = requests.first() else {
+        return;
+    };
+    let same_runtime = requests
+        .iter()
+        .all(|req| Arc::ptr_eq(&req.pool, &first.pool) && Arc::ptr_eq(&req.config, &first.config));
+
+    if same_runtime {
+        let results = {
+            let inputs: Vec<PoolExchangeRequest<'_>> = requests
+                .iter()
+                .map(|req| {
+                    let d = &innermost(&req.envelope).d;
+                    PoolExchangeRequest {
+                        content: d.c.as_ref(),
+                        requester: &d.n,
+                    }
+                })
+                .collect();
+            handle_pool_exchange_batch(&inputs, &first.pool, &first.config)
+        };
+        for (req, result) in requests.into_iter().zip(results) {
+            let _ = req.response_tx.send(result);
+        }
+    } else {
+        for req in requests {
+            let result = handle_request_verified(req.envelope, &req.pool, &req.config).await;
+            let _ = req.response_tx.send(result);
+        }
     }
 }
 
@@ -209,9 +240,13 @@ pub async fn try_batch_or_direct(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::envelope::make_envelope;
+    use crate::envelope::{make_envelope, wrap_commit};
+    use crate::events::make_room_message;
+    use crate::fixtures::{mk_node, mk_room};
+    use crate::ids::datum_id;
     use serde_json::json;
     use std::collections::HashMap;
+    use tokio::sync::oneshot;
     use tokio::task::LocalSet;
 
     #[tokio::test(flavor = "current_thread")]
@@ -244,6 +279,102 @@ mod tests {
                 }
             })
             .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn pool_exchange_batch_merges_queued_offers() {
+        let pool = Arc::new(Pool::memory().unwrap());
+        let relay = mk_node();
+        let config = Arc::new(RelayConfig {
+            node: relay,
+            endpoints: vec![],
+            pool: Arc::clone(&pool),
+            rooms: HashMap::new(),
+            metrics: None,
+            batch_processor: None,
+        });
+        let room = mk_room();
+        let alice = mk_node();
+        let bob = mk_node();
+        let alice_event =
+            make_room_message(&alice, &room.sig.pub_key, 1, "from alice", vec![]).unwrap();
+        let bob_event = make_room_message(&bob, &room.sig.pub_key, 1, "from bob", vec![]).unwrap();
+        let alice_commit = wrap_commit(alice_event.clone(), &room, alice_event.d.ts + 1).unwrap();
+        let bob_commit = wrap_commit(bob_event.clone(), &room, bob_event.d.ts + 1).unwrap();
+        let alice_id = datum_id(&alice_commit);
+        let bob_id = datum_id(&bob_commit);
+
+        let requester_a = mk_node();
+        let requester_b = mk_node();
+        let request_a = make_envelope(
+            "pool.exchange",
+            Some(json!({
+                "offer": [serde_json::to_value(&alice_commit).unwrap()],
+                "want": {
+                    "rooms": [room.sig.pub_key],
+                    "types": [],
+                    "after": 0,
+                    "limit": 50
+                }
+            })),
+            &requester_a,
+            None,
+        )
+        .unwrap();
+        let request_b = make_envelope(
+            "pool.exchange",
+            Some(json!({
+                "offer": [serde_json::to_value(&bob_commit).unwrap()],
+                "want": {
+                    "rooms": [room.sig.pub_key],
+                    "types": [],
+                    "after": 0,
+                    "limit": 50
+                }
+            })),
+            &requester_b,
+            None,
+        )
+        .unwrap();
+
+        let (tx_a, rx_a) = oneshot::channel();
+        let (tx_b, rx_b) = oneshot::channel();
+        process_pool_exchange_batch(vec![
+            BatchRequest {
+                envelope: request_a,
+                response_tx: tx_a,
+                pool: Arc::clone(&pool),
+                config: Arc::clone(&config),
+            },
+            BatchRequest {
+                envelope: request_b,
+                response_tx: tx_b,
+                pool: Arc::clone(&pool),
+                config: Arc::clone(&config),
+            },
+        ])
+        .await;
+
+        let response_ids = |responses: &[Vec<u8>]| -> Vec<String> {
+            responses
+                .iter()
+                .filter_map(|bytes| {
+                    let mut bytes = bytes.clone();
+                    crate::envelope::parse_envelope_bytes(&mut bytes)
+                        .ok()
+                        .map(|env| datum_id(&env))
+                })
+                .collect()
+        };
+        let response_a = rx_a.await.unwrap().unwrap();
+        let response_b = rx_b.await.unwrap().unwrap();
+        let ids_a = response_ids(&response_a);
+        let ids_b = response_ids(&response_b);
+
+        assert!(ids_a.contains(&bob_id));
+        assert!(!ids_a.contains(&alice_id));
+        assert!(ids_b.contains(&alice_id));
+        assert!(!ids_b.contains(&bob_id));
     }
 
     #[tokio::test(flavor = "current_thread")]

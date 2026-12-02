@@ -5,23 +5,30 @@ import { readFile } from "node:fs/promises";
 import init, {
     PairKeyCache,
     RoomRules,
+    assembleBlob,
     buildMembership,
     canonicalize,
     coreVersion,
     decodeDiscovery,
+    decryptBlob,
+    encodeBlobPushFrame,
     encodeUri,
+    encryptBlob,
     envelopeInfo,
     generateIdentity,
     generateRoomIdentity,
     importIdentity,
+    makeBlobPush,
     makeNodeEnvelope,
     makeRoomCreate,
     makeRoomJoin,
     makeRoomMessage,
     privateDecrypt,
     privateEncrypt,
+    requestBlobFetch,
     requestEventsSync,
     sha256Hex,
+    splitBlob,
     validateEvent,
     verifyChain,
     wrapCommit,
@@ -89,6 +96,35 @@ assert.equal(messageInfo.channel, 1);
 
 const sync = requestEventsSync(aliceJson, JSON.stringify([room.sigPub]), 0, 10);
 assert.equal(JSON.parse(envelopeInfo(sync)).type, "events.sync");
+
+const blobData = new TextEncoder().encode("wasm blob smoke test");
+const blobParts = JSON.parse(splitBlob(blobData, 8));
+assert.equal(blobParts.manifest.pieces.length, 3);
+assert.deepEqual(
+    assembleBlob(JSON.stringify(blobParts.manifest), JSON.stringify(blobParts.pieces)),
+    blobData,
+);
+const push = makeBlobPush(aliceJson, JSON.stringify(blobParts.manifest), 0);
+assert.equal(JSON.parse(envelopeInfo(push)).type, "blob.push");
+const firstPiece = Buffer.from(blobParts.pieces[0], "base64url");
+const pushFrame = encodeBlobPushFrame(push, blobParts.manifest.pieces[0], firstPiece);
+assert.equal(pushFrame[0], 2);
+const fetch = requestBlobFetch(aliceJson, blobParts.manifest.pieces[0]);
+assert.equal(JSON.parse(envelopeInfo(fetch)).type, "blob.fetch");
+
+const encrypted = JSON.parse(encryptBlob(blobData, 8));
+const encryptedBytes = Buffer.concat(
+    encrypted.pieces.map((piece) => Buffer.from(piece, "base64url")),
+);
+assert.deepEqual(
+    decryptBlob(
+        JSON.stringify(encrypted.manifest),
+        encryptedBytes,
+        encrypted.key,
+        encrypted.plainSize,
+    ),
+    blobData,
+);
 
 const uri = encodeUri(JSON.stringify([JSON.parse(message)]));
 assert.ok(uri.startsWith("toloo://"));

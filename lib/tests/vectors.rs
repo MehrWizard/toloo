@@ -10,11 +10,13 @@ use toloo_lib::crypto::{ed25519_pub_from_seed, sha256, x25519_shared_secret};
 use toloo_lib::envelope::{depth, innermost, verify_chain};
 use toloo_lib::ids::eid;
 use toloo_lib::pow::count_leading_zero_bits;
-use toloo_lib::private::decrypt_private;
+use toloo_lib::private::{
+    decrypt_private, decrypt_private_v2_with_key, derive_pair_key, PrivateCiphertextV2,
+};
 use toloo_lib::vectors::{
     hex_to_bytes, mk_node, mk_room, VectorSet, ARTA_ENC_SEED_HEX, ARTA_SIG_SEED_HEX,
     BABAK_ENC_SEED_HEX, BABAK_SIG_SEED_HEX, EPH_PRIV_SEED_HEX, MITHRA_ENC_SEED_HEX,
-    MITHRA_SIG_SEED_HEX, ROOM_SIG_SEED_HEX,
+    MITHRA_SIG_SEED_HEX, ROOM_SIG_SEED_HEX, V2_SALT_HEX,
 };
 
 // Shared fixture: compute once, test many
@@ -317,6 +319,96 @@ fn e7_tampered_ciphertext_fails() {
         encrypted: base64url::encode(&bad_ct),
     };
     assert!(decrypt_private(&cipher, &babak.enc.priv_key, &babak.enc.pub_key).is_err());
+}
+
+#[test]
+fn e7_v2_fixed_salt_vector_round_trips() {
+    let v = vectors();
+    let arta = mk_node(ARTA_SIG_SEED_HEX, ARTA_ENC_SEED_HEX);
+    let babak = mk_node(BABAK_SIG_SEED_HEX, BABAK_ENC_SEED_HEX);
+
+    assert_eq!(v.e7_v2_salt_hex, V2_SALT_HEX);
+    assert_eq!(v.e7_v2_salt_b64.len(), 43);
+    assert_eq!(
+        v.e7_v2_envelope.d.t, "private.message",
+        "vector envelope type"
+    );
+    assert_eq!(v.e7_v2_envelope.d.to, Some(babak.sig.pub_key.clone()));
+    verify_chain(&v.e7_v2_envelope).expect("v2 vector envelope must verify");
+
+    let content = v.e7_v2_envelope.d.c.as_ref().expect("private content");
+    assert_eq!(content["v"], 2);
+    assert_eq!(content["from"], arta.enc.pub_key);
+    assert_eq!(content["salt"], v.e7_v2_salt_b64);
+    assert_eq!(content["encrypted"], v.e7_v2_ciphertext_b64);
+
+    let recv_key = derive_pair_key(&babak.enc.priv_key, &arta.enc.pub_key).unwrap();
+    assert_eq!(
+        toloo_lib::hex::encode(recv_key),
+        v.e7_v2_pair_key_hex,
+        "both directions derive the same pair key"
+    );
+    let cipher = PrivateCiphertextV2 {
+        from: arta.enc.pub_key.clone(),
+        salt: v.e7_v2_salt_b64.clone(),
+        encrypted: v.e7_v2_ciphertext_b64.clone(),
+    };
+    let plaintext = decrypt_private_v2_with_key(&cipher, &babak.enc.pub_key, &recv_key).unwrap();
+    assert_eq!(plaintext["body"], "Hello Bob (v2)");
+}
+
+#[test]
+fn e7_v2_reference_values_are_stable() {
+    let v = vectors();
+    assert_eq!(
+        v.e7_v2_shared_hex,
+        "8e7d0212571ca64e4ea96e8bfcd2f9dada3a677533c501590d3d8744463ac11f"
+    );
+    assert_eq!(
+        v.e7_v2_pair_key_hex,
+        "e53dde28c60281e32e7493d8ef7af0f588e7941d14ca5111f5d50d34d42f26a2"
+    );
+    assert_eq!(
+        v.e7_v2_salt_hash_hex,
+        "b3b5c38a1bb93b01c42b92ba23415f3761e6a8d0a2102e615ae0cfc563390df8"
+    );
+    assert_eq!(
+        v.e7_v2_key_hex,
+        "5667092739b27807360a8a40f60d864aa432509a6010853330f0ac3a9631abff"
+    );
+    assert_eq!(v.e7_v2_nonce_hex, "da131b196d95b55a4071b5e7");
+    assert_eq!(
+        v.e7_v2_plaintext_hex,
+        "7b22626f6479223a2248656c6c6f20426f622028763229227d"
+    );
+    assert_eq!(
+        v.e7_v2_ciphertext_hex,
+        "1f7411e58b42b1c5d4fdc63b63303350afb0d96dfab42fc7672657a6129aa39fab3f25ed42bcd460a7"
+    );
+    assert_eq!(
+        v.e7_v2_ciphertext_b64,
+        "H3QR5YtCscXU_cY7YzAzUK-w2W36tC_HZyZXphKao5-rPyXtQrzUYKc"
+    );
+    assert_eq!(
+        v.e7_v2_envelope.p,
+        "1CExSAZcXabHK6qPhGwfugkS9mbUuhPCbbIxxfuEH5C-bHqoez2wpURFb6yilBu12Cn_WNQTr-mFPDRroFd8DA"
+    );
+}
+
+#[test]
+fn e7_v2_tampered_ciphertext_fails() {
+    let v = vectors();
+    let babak = mk_node(BABAK_SIG_SEED_HEX, BABAK_ENC_SEED_HEX);
+    let arta = mk_node(ARTA_SIG_SEED_HEX, ARTA_ENC_SEED_HEX);
+    let mut bad_ct = base64url::decode(&v.e7_v2_ciphertext_b64).unwrap();
+    bad_ct[0] ^= 0xff;
+    let cipher = PrivateCiphertextV2 {
+        from: arta.enc.pub_key.clone(),
+        salt: v.e7_v2_salt_b64.clone(),
+        encrypted: base64url::encode(&bad_ct),
+    };
+    let pair = derive_pair_key(&babak.enc.priv_key, &arta.enc.pub_key).unwrap();
+    assert!(decrypt_private_v2_with_key(&cipher, &babak.enc.pub_key, &pair).is_err());
 }
 
 // ---- §E.9 Proof of Work ----

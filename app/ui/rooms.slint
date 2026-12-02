@@ -1,10 +1,11 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Avatar, Divider, DropdownItem, DropdownSeparator, IconButton, TextField } from "components.slint";
-import { RoomRow } from "models.slint";
+import { DmRow, RoomRow } from "models.slint";
 
 export component RoomsPane inherits Rectangle {
     in property <[RoomRow]> rooms;
+    in property <[DmRow]> dm-rows;
     in property <string> identity-label;
     in property <string> identity-initial: "?";
     in property <string> identity-avatar-path;
@@ -25,6 +26,8 @@ export component RoomsPane inherits Rectangle {
     callback remove-room(string);
     callback add-room();
     callback import-room();
+    callback new-dm();
+    callback select-dm(string);
     callback open-settings();
     callback open-relays();
     callback search-changed(string);
@@ -224,6 +227,117 @@ export component RoomsPane inherits Rectangle {
                         width: parent.width - 42px;
                         height: parent.height;
                         clicked => { root.select-room(room.room-id); }
+                    }
+                }
+            }
+        }
+        Divider {}
+
+        Rectangle {
+            height: 32px;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "DIRECT MESSAGES";
+                    color: Theme.muted;
+                    font-size: 9px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: root.rtl ? right : left;
+                }
+                IconButton {
+                    icon: @image-url("../../assets/icons/plus.svg");
+                    tint: Theme.accent;
+                    button-size: 28px;
+                    clicked => { root.new-dm(); }
+                }
+            }
+        }
+        if root.dm-rows.length > 0 : ScrollView {
+            height: min(root.dm-rows.length * 58px, 174px);
+            vertical-scrollbar-policy: always-off;
+            VerticalLayout {
+                for dm in root.dm-rows : Rectangle {
+                    height: 58px;
+                    background: dm.selected && !root.phone ? Theme.surface-2 : transparent;
+                    if dm.selected && !root.phone : Rectangle {
+                        x: root.rtl ? parent.width - self.width : 0px;
+                        width: 3px;
+                        height: 100%;
+                        background: Theme.accent;
+                    }
+                    HorizontalLayout {
+                        padding-left: 11px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Avatar {
+                            avatar-size: 34px;
+                            label: dm.initial;
+                            path: dm.avatar-path;
+                            palette: dm.avatar-palette;
+                            layout-order: root.rtl ? 3 : 0;
+                        }
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            horizontal-stretch: 1;
+                            layout-order: root.rtl ? 2 : 1;
+                            spacing: 1px;
+                            Text {
+                                text: dm.display-name;
+                                color: Theme.text;
+                                font-size: Theme.font-ui;
+                                font-weight: 600;
+                                overflow: elide;
+                                horizontal-alignment: root.rtl ? right : left;
+                            }
+                            Text {
+                                text: dm.preview;
+                                color: Theme.muted;
+                                font-size: Theme.font-sm;
+                                overflow: elide;
+                                horizontal-alignment: root.rtl ? right : left;
+                            }
+                        }
+                        VerticalLayout {
+                            layout-order: root.rtl ? 1 : 2;
+                            spacing: 4px;
+                            cross-axis-alignment: center;
+                            Text {
+                                text: dm.time-label;
+                                color: Theme.muted;
+                                font-size: Theme.font-xs;
+                                horizontal-alignment: right;
+                            }
+                            if dm.unread > 0 : Rectangle {
+                                height: 16px;
+                                width: dm.unread < 10 ? 16px : dm.unread < 100 ? 22px : 28px;
+                                border-radius: 8px;
+                                background: Theme.accent;
+                                Text {
+                                    text: dm.unread > 99 ? "99+" : "\{dm.unread}";
+                                    color: #fff;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    width: 100%;
+                                    height: 100%;
+                                }
+                            }
+                        }
+                    }
+                    TouchArea {
+                        x: root.rtl ? 0px : 42px;
+                        width: parent.width - 42px;
+                        height: parent.height;
+                        clicked => { root.select-dm(dm.peer-id); }
                     }
                 }
             }

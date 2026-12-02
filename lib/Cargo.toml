@@ -1,6 +1,6 @@
 [package]
 name = "toloo-lib"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2021"
 description = "Toloo Protocol v0.2 — stateful native runtime (pool, transport, requests)"
 
@@ -31,6 +31,7 @@ futures-util      = "0.3"
 # Optional: TLS support (enabled by "tls" feature)
 tokio-rustls = { version = "0.26", optional = true }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+webpki-roots = { version = "1", optional = true }
 
 # Encoding / serialization
 serde      = { version = "1", features = ["derive"] }
@@ -41,18 +42,12 @@ anyhow    = "1"
 dashmap = "6.2.1"
 
 # Portable protocol core (crypto, envelopes, canonical JSON, ids, events).
-# simd-json 0.8 cannot build its scalar fallback on ARM Android, so Android
-# uses the serde_json parser; desktop keeps SIMD parsing.
-[target.'cfg(not(target_os = "android"))'.dependencies]
 toloo-core = { path = "../core" }
-
-[target.'cfg(target_os = "android")'.dependencies]
-toloo-core = { path = "../core", default-features = false }
 
 [features]
 default = ["tls", "argon2"]
 # TLS support for wss/https relay endpoints
-tls = ["tokio-rustls", "rustls/std", "rustls/tls12", "rustls/aws-lc-rs", "x509-cert/std", "x509-cert/pem", "der", "const-oid", "tokio-tungstenite/rustls-tls-webpki-roots", "aws-lc", "dep:getrandom", "dep:ed25519-dalek", "dep:sha2"]
+tls = ["tokio-rustls", "rustls/std", "rustls/tls12", "rustls/aws-lc-rs", "x509-cert/std", "x509-cert/pem", "der", "const-oid", "tokio-tungstenite/rustls-tls-webpki-roots", "aws-lc", "dep:getrandom", "dep:ed25519-dalek", "dep:sha2", "dep:webpki-roots"]
 # Assembly-accelerated crypto in the core; dalek is the fallback
 aws-lc = ["toloo-core/aws-lc"]
 # Argon2 for key derivation (password hashing)

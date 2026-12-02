@@ -12,6 +12,18 @@ export struct RoomRow {
     member-count: int,
 }
 
+export struct DmRow {
+    peer-id: string,
+    display-name: string,
+    initial: string,
+    avatar-path: string,
+    avatar-palette: int,
+    preview: string,
+    time-label: string,
+    unread: int,
+    selected: bool,
+}
+
 export struct MessageRow {
     eid: string,
     author: string,
@@ -27,6 +39,10 @@ export struct MessageRow {
     day-label: string,
     new-day: bool,
     grouped: bool,
+    attachment-hash: string,
+    attachment-name: string,
+    attachment-mime: string,
+    attachment-size: string,
 }
 
 export struct RelayRow {

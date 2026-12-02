@@ -693,12 +693,24 @@ contains blob metadata. The blob binary SHOULD be encrypted separately
 ```
 
 Plaintext content (inside `c.encrypted`):
-`{"hash": "...", "size": 2097152, "piece_size": 262144, "pieces": [...], "mime": "image/jpeg", "name": "photo.jpg", "blob_key": "..."}`
+`{"hash": "...", "size": 2097152, "piece_size": 262160, "pieces": [...], "plain_size": 2097152, "mime": "image/jpeg", "name": "photo.jpg", "blob_key": "..."}`
 
-The `blob_key` is a symmetric key for decrypting the blob pieces. Each
-piece is encrypted before transfer; the receiver decrypts each piece
-individually after hash verification. The `pieces` array and `piece_size`
-follow the same format as `room.blob`.
+The `blob_key` is a 32-byte symmetric key (base64url) used to encrypt the
+blob. Each piece is encrypted independently before transfer:
+
+- Split the plaintext into chunks of `piece_size - 16` bytes.
+- For piece `i`, derive `nonce_i` as the first 12 bytes of
+  `SHA-256(blob_key || u64_le(i))`.
+- Encrypt the chunk with ChaCha20-Poly1305 under `blob_key` and `nonce_i`;
+  the ciphertext is 16 bytes longer than the chunk.
+- `pieces[i]` and `hash` are SHA-256 hashes over ciphertext pieces, and
+  `size` is the total ciphertext size. `piece_size` describes ciphertext
+  pieces; `plain_size` is the original file size.
+
+The receiver verifies each ciphertext piece against the manifest, decrypts
+it with the derived nonce, concatenates the plaintext chunks, and checks
+`plain_size`. Messages reference the blob by the `private.blob` eid via
+`c.blobs`.
 
 ## 6.7. Action Classification
 

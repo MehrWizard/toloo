@@ -7,6 +7,7 @@
 
 pub mod avatar;
 pub mod base64url;
+pub mod blob;
 pub mod canonical;
 pub mod crypto;
 pub mod discovery;

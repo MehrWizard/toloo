@@ -5,13 +5,17 @@ import {
     createSignal,
     onCleanup,
     onMount,
+    untrack,
     type JSX,
 } from "solid-js";
 import type { Message, TolooClient } from "../lib/client";
 import type { RoomRecord } from "../lib/db";
 import { copyText, formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
+import { AttachButton } from "./AttachButton";
+import { AttachmentCard } from "./AttachmentCard";
 import { Avatar } from "./Avatar";
 import { DropdownMenu, menuPosition, type DropdownEntry } from "./Dropdown";
+import { ReactionPicker } from "./ReactionPicker";
 import {
     ArrowLeftIcon,
     BlockIcon,
@@ -66,11 +70,18 @@ export function Chat(props: {
         x: number;
         y: number;
     } | null>(null);
+    const [reactionMenu, setReactionMenu] = createSignal<{
+        message: Message;
+        x: number;
+        y: number;
+    } | null>(null);
+    const [editing, setEditing] = createSignal<Message | null>(null);
     const [emojiOpen, setEmojiOpen] = createSignal(false);
     const [emojiHeight, setEmojiHeight] = createSignal(300);
     const [selected, setSelected] = createSignal<string[]>([]);
     let composerInput: HTMLInputElement | undefined;
     let scrollArea: HTMLDivElement | undefined;
+    let draftBeforeEdit = "";
     let longPressTimer: number | undefined;
     let longPressFired = false;
     let dragSelecting = false;
@@ -185,8 +196,49 @@ export function Chat(props: {
         ];
     }
 
-    function messageEntries(message: Message): DropdownEntry[] {
+    function startEdit(message: Message): void {
+        if (!message.mine) return;
+        clearSelection();
+        setEmojiOpen(false);
+        draftBeforeEdit = draft();
+        setEditing(message);
+        setDraft(message.body);
+        queueMicrotask(() => {
+            composerInput?.focus();
+            const length = message.body.length;
+            composerInput?.setSelectionRange(length, length);
+        });
+    }
+
+    function cancelEdit(): void {
+        if (!editing()) return;
+        setEditing(null);
+        setDraft(draftBeforeEdit);
+        draftBeforeEdit = "";
+        composerInput?.focus();
+    }
+
+    function reactTo(message: Message, emoji: string): void {
+        run(() =>
+            props.client.reactMessage(
+                message.eid,
+                message.channel ?? 1,
+                emoji,
+            ),
+        );
+    }
+
+    function messageEntries(
+        message: Message,
+        position: { x: number; y: number },
+    ): DropdownEntry[] {
         const entries: DropdownEntry[] = [
+            {
+                label: "Add reaction",
+                icon: <EmojiIcon />,
+                onSelect: () =>
+                    setReactionMenu({ message, x: position.x, y: position.y }),
+            },
             {
                 label: "Copy message text",
                 icon: <CopyIcon />,
@@ -234,6 +286,11 @@ export function Chat(props: {
         if (message.mine) {
             entries.push(
                 { separator: true },
+                {
+                    label: "Edit message",
+                    icon: <EditIcon />,
+                    onSelect: () => startEdit(message),
+                },
                 {
                     label: "Delete message",
                     icon: <TrashIcon />,
@@ -418,7 +475,13 @@ export function Chat(props: {
     }
 
     function onDocumentKeyDown(event: KeyboardEvent): void {
-        if (event.key === "Escape" && emojiOpen()) {
+        if (event.key !== "Escape") return;
+        if (editing()) {
+            event.preventDefault();
+            cancelEdit();
+            return;
+        }
+        if (emojiOpen()) {
             event.preventDefault();
             closeEmoji();
         }
@@ -457,8 +520,12 @@ export function Chat(props: {
 
     createEffect(() => {
         props.client.activePub();
-        clearSelection();
-        setEmojiOpen(false);
+        untrack(() => {
+            clearSelection();
+            setEmojiOpen(false);
+            setReactionMenu(null);
+            if (editing()) cancelEdit();
+        });
     });
 
     createEffect(() => {
@@ -473,11 +540,25 @@ export function Chat(props: {
     async function send(event?: SubmitEvent): Promise<void> {
         event?.preventDefault();
         const body = draft().trim();
+        const activeEdit = editing();
         if (!body || sending()) return;
+        if (activeEdit && body === activeEdit.body) {
+            cancelEdit();
+            return;
+        }
         setSending(true);
         try {
-            await props.client.sendMessage(body);
-            setDraft("");
+            if (activeEdit) {
+                await props.client.editMessage(
+                    activeEdit.eid,
+                    activeEdit.channel ?? 1,
+                    body,
+                );
+                cancelEdit();
+            } else {
+                await props.client.sendMessage(body);
+                setDraft("");
+            }
         } catch {
             // The client reports relay failures through the status bar.
         } finally {
@@ -669,6 +750,7 @@ export function Chat(props: {
                                                     mine: message.mine,
                                                     grouped: grouped(),
                                                     selected: selected().includes(message.eid),
+                                                    editing: editing()?.eid === message.eid,
                                                 }}
                                             >
                                                 <Show when={!message.mine}>
@@ -742,10 +824,38 @@ export function Chat(props: {
                                                         </span>
                                                     </Show>
                                                     <div class="bubble">
+                                                        <Show when={message.attachment}>
+                                                            {(attachment) => (
+                                                                <AttachmentCard
+                                                                    attachment={attachment()}
+                                                                    onDownload={() =>
+                                                                        props.client.downloadRoomAttachment(
+                                                                            attachment(),
+                                                                        )
+                                                                    }
+                                                                    onError={(error) =>
+                                                                        props.client.notify(
+                                                                            error instanceof Error
+                                                                                ? error.message
+                                                                                : String(error),
+                                                                            "error",
+                                                                        )
+                                                                    }
+                                                                />
+                                                            )}
+                                                        </Show>
                                                         <span class="bubble-text">
                                                             {message.body}
                                                         </span>
                                                         <div class="bubble-meta">
+                                                            <Show when={message.edited}>
+                                                                <span
+                                                                    class="bubble-edited"
+                                                                    title="This message was edited"
+                                                                >
+                                                                    edited
+                                                                </span>
+                                                            </Show>
                                                             <span class="bubble-clock">
                                                                 {newDay()
                                                                     ? `${formatDay(message.ts)} · ${formatTime(message.ts)}`
@@ -789,6 +899,42 @@ export function Chat(props: {
                                                             </button>
                                                         </div>
                                                     </div>
+                                                    <Show when={message.reactions.length > 0}>
+                                                        <div class="reactions">
+                                                            <For each={message.reactions}>
+                                                                {(reaction) => (
+                                                                    <button
+                                                                        type="button"
+                                                                        class="reaction-chip"
+                                                                        classList={{
+                                                                            mine: reaction.mine,
+                                                                        }}
+                                                                        aria-label={`${reaction.emoji} ${reaction.count} reaction${reaction.count === 1 ? "" : "s"}`}
+                                                                        aria-pressed={reaction.mine}
+                                                                        disabled={reaction.mine}
+                                                                        title={
+                                                                            reaction.mine
+                                                                                ? "You reacted with this"
+                                                                                : `React with ${reaction.emoji}`
+                                                                        }
+                                                                        onClick={() =>
+                                                                            reactTo(
+                                                                                message,
+                                                                                reaction.emoji,
+                                                                            )
+                                                                        }
+                                                                    >
+                                                                        <span class="reaction-emoji">
+                                                                            {reaction.emoji}
+                                                                        </span>
+                                                                        <span class="reaction-count">
+                                                                            {reaction.count}
+                                                                        </span>
+                                                                    </button>
+                                                                )}
+                                                            </For>
+                                                        </div>
+                                                    </Show>
                                                 </div>
                                                 <Show when={message.mine}>
                                                     <span
@@ -850,9 +996,27 @@ export function Chat(props: {
                             </Show>
                         </div>
 
+                        <Show when={editing()}>
+                            <div class="edit-banner">
+                                <EditIcon size={14} />
+                                <span>Editing message</span>
+                                <button
+                                    type="button"
+                                    class="icon-button edit-cancel"
+                                    aria-label="Cancel edit"
+                                    title="Cancel edit"
+                                    onClick={cancelEdit}
+                                >
+                                    <CloseIcon size={14} />
+                                </button>
+                            </div>
+                        </Show>
                         <form
                             class="composer"
-                            classList={{ "with-emoji": emojiOpen() }}
+                            classList={{
+                                "with-emoji": emojiOpen(),
+                                editing: editing() !== null,
+                            }}
                             onSubmit={(event) => void send(event)}
                         >
                             <button
@@ -866,11 +1030,27 @@ export function Chat(props: {
                             >
                                 <EmojiIcon />
                             </button>
+                            <AttachButton
+                                disabled={sending() || editing() !== null}
+                                onFile={(file) => props.client.sendAttachment(file)}
+                                onError={(error) =>
+                                    props.client.notify(
+                                        error instanceof Error
+                                            ? error.message
+                                            : String(error),
+                                        "error",
+                                    )
+                                }
+                            />
                             <input
                                 ref={composerInput}
                                 type="text"
-                                placeholder="Message…"
-                                aria-label="Message"
+                                placeholder={
+                                    editing() ? "Edit message…" : "Message…"
+                                }
+                                aria-label={
+                                    editing() ? "Edit message" : "Message"
+                                }
                                 value={draft()}
                                 onFocus={() => setEmojiOpen(false)}
                                 onInput={(event) =>
@@ -880,13 +1060,21 @@ export function Chat(props: {
                             <button
                                 class="send-button"
                                 type="submit"
-                                aria-label="Send message"
+                                aria-label={
+                                    editing() ? "Save edit" : "Send message"
+                                }
                                 disabled={
                                     sending() ||
-                                    draft().trim().length === 0
+                                    draft().trim().length === 0 ||
+                                    draft().trim() === editing()?.body
                                 }
                             >
-                                <SendIcon size={19} />
+                                <Show
+                                    when={editing()}
+                                    fallback={<SendIcon size={19} />}
+                                >
+                                    <CheckIcon size={19} />
+                                </Show>
                             </button>
                         </form>
                         <Show when={emojiOpen()}>
@@ -934,8 +1122,21 @@ export function Chat(props: {
                     <DropdownMenu
                         x={state().x}
                         y={state().y}
-                        entries={messageEntries(state().message)}
+                        entries={messageEntries(state().message, state())}
                         onClose={() => setMessageMenu(null)}
+                    />
+                )}
+            </Show>
+            <Show when={reactionMenu()}>
+                {(state) => (
+                    <ReactionPicker
+                        message={state().message}
+                        x={state().x}
+                        y={state().y}
+                        onPick={(emoji) =>
+                            reactTo(state().message, emoji)
+                        }
+                        onClose={() => setReactionMenu(null)}
                     />
                 )}
             </Show>

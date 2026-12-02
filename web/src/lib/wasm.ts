@@ -1,26 +1,37 @@
 import init, {
     PairKeyCache as WasmPairKeyCache,
     RoomRules as WasmRoomRules,
+    assembleBlob as wasmAssembleBlob,
     buildMembership as wasmBuildMembership,
     avatarSpec as wasmAvatarSpec,
     canonicalize as wasmCanonicalize,
     coreVersion as wasmCoreVersion,
+    decodeBlobPieceFrame as wasmDecodeBlobPieceFrame,
     decodeDiscovery as wasmDecodeDiscovery,
+    decryptBlob as wasmDecryptBlob,
+    encodeBlobPushFrame as wasmEncodeBlobPushFrame,
     encodeFile as wasmEncodeFile,
     encodeUri as wasmEncodeUri,
+    encryptBlob as wasmEncryptBlob,
     envelopeInfo as wasmEnvelopeInfo,
     generateIdentity as wasmGenerateIdentity,
     generateRoomIdentity as wasmGenerateRoomIdentity,
     importIdentity as wasmImportIdentity,
+    makeBlobPush as wasmMakeBlobPush,
+    makeRoomBlob as wasmMakeRoomBlob,
     makeRoomCreate as wasmMakeRoomCreate,
     makeRoomDelete as wasmMakeRoomDelete,
+    makeRoomEdit as wasmMakeRoomEdit,
     makeRoomFlag as wasmMakeRoomFlag,
+    makeRoomReact as wasmMakeRoomReact,
     makeRoomJoin as wasmMakeRoomJoin,
     makeRoomLeave as wasmMakeRoomLeave,
     makeRoomMessage as wasmMakeRoomMessage,
     makeRoomUpdate as wasmMakeRoomUpdate,
     makeSideAttestation as wasmMakeSideAttestation,
+    requestBlobFetch as wasmRequestBlobFetch,
     requestPoolExchange as wasmRequestPoolExchange,
+    splitBlob as wasmSplitBlob,
     verifyChain as wasmVerifyChain,
     verifyChains as wasmVerifyChains,
     wrapCommit as wasmWrapCommit,
@@ -75,6 +86,30 @@ export interface AvatarSpec {
 export interface PrivateMessageContent {
     body?: string;
     blobs?: string[];
+}
+
+export interface BlobManifest {
+    hash: string;
+    size: number;
+    piece_size: number;
+    pieces: string[];
+}
+
+export interface BlobSplit {
+    manifest: BlobManifest;
+    pieces: string[];
+}
+
+export interface EncryptedBlob extends BlobSplit {
+    key: string;
+    plainSize: number;
+}
+
+export interface PrivateBlobContent extends BlobManifest {
+    blob_key: string;
+    plain_size: number;
+    mime?: string;
+    name?: string;
 }
 
 export interface RoomCreatePair {
@@ -148,6 +183,7 @@ export function roomMessage(
     roomPub: string,
     channel: number,
     body: string,
+    blobs: string[] = [],
 ): Envelope {
     return JSON.parse(
         wasmMakeRoomMessage(
@@ -155,7 +191,7 @@ export function roomMessage(
             roomPub,
             channel,
             body,
-            null,
+            blobs.length > 0 ? JSON.stringify(blobs) : null,
         ),
     ) as Envelope;
 }
@@ -253,6 +289,42 @@ export function roomDelete(
     ) as Envelope;
 }
 
+export function roomReact(
+    identity: Identity,
+    roomPub: string,
+    channel: number,
+    targetEid: string,
+    emoji: string,
+): Envelope {
+    return JSON.parse(
+        wasmMakeRoomReact(
+            JSON.stringify(identity),
+            roomPub,
+            channel,
+            targetEid,
+            emoji,
+        ),
+    ) as Envelope;
+}
+
+export function roomEdit(
+    identity: Identity,
+    roomPub: string,
+    channel: number,
+    targetEid: string,
+    body: string,
+): Envelope {
+    return JSON.parse(
+        wasmMakeRoomEdit(
+            JSON.stringify(identity),
+            roomPub,
+            channel,
+            targetEid,
+            body,
+        ),
+    ) as Envelope;
+}
+
 export function roomFlag(
     identity: Identity,
     roomPub: string,
@@ -299,9 +371,16 @@ export function makePrivateMessage(
     to: string,
     toEncPub: string,
     body: string,
+    blobs: string[] = [],
 ): Envelope {
     return JSON.parse(
-        cache.makeMessage(JSON.stringify(identity), to, toEncPub, body, null),
+        cache.makeMessage(
+            JSON.stringify(identity),
+            to,
+            toEncPub,
+            body,
+            blobs.length > 0 ? JSON.stringify(blobs) : null,
+        ),
     ) as Envelope;
 }
 
@@ -331,6 +410,97 @@ export function openSentPrivateMessage(
             recipientEncPub,
         ),
     ) as PrivateMessageContent;
+}
+
+export function roomBlob(
+    identity: Identity,
+    roomPub: string,
+    channel: number,
+    manifest: BlobManifest,
+    mime: string | null,
+    name: string | null,
+): Envelope {
+    return JSON.parse(
+        wasmMakeRoomBlob(
+            JSON.stringify(identity),
+            roomPub,
+            channel,
+            JSON.stringify(manifest),
+            mime,
+            name,
+        ),
+    ) as Envelope;
+}
+
+export function splitBlob(data: Uint8Array, pieceSize: number): BlobSplit {
+    return JSON.parse(wasmSplitBlob(data, pieceSize)) as BlobSplit;
+}
+
+export function encryptBlob(data: Uint8Array, pieceSize: number): EncryptedBlob {
+    return JSON.parse(wasmEncryptBlob(data, pieceSize)) as EncryptedBlob;
+}
+
+export function assembleBlob(
+    manifest: BlobManifest,
+    pieces: string[],
+): Uint8Array {
+    return wasmAssembleBlob(JSON.stringify(manifest), JSON.stringify(pieces));
+}
+
+export function decryptBlob(
+    manifest: BlobManifest,
+    encrypted: Uint8Array,
+    key: string,
+    plainSize: number,
+): Uint8Array {
+    return wasmDecryptBlob(
+        JSON.stringify(manifest),
+        encrypted,
+        key,
+        plainSize,
+    );
+}
+
+export function makeBlobPush(
+    identity: Identity,
+    manifest: BlobManifest,
+    pieceIndex: number,
+): Envelope {
+    return JSON.parse(
+        wasmMakeBlobPush(
+            JSON.stringify(identity),
+            JSON.stringify(manifest),
+            pieceIndex,
+        ),
+    ) as Envelope;
+}
+
+export function encodeBlobPushFrame(
+    envelope: Envelope | string,
+    pieceHash: string,
+    data: Uint8Array,
+): Uint8Array {
+    return wasmEncodeBlobPushFrame(
+        typeof envelope === "string" ? envelope : JSON.stringify(envelope),
+        pieceHash,
+        data,
+    );
+}
+
+export function decodeBlobPieceFrame(frame: Uint8Array): {
+    hash: string;
+    data: string;
+} {
+    return JSON.parse(wasmDecodeBlobPieceFrame(frame)) as {
+        hash: string;
+        data: string;
+    };
+}
+
+export function blobFetchRequest(identity: Identity, hash: string): Envelope {
+    return JSON.parse(
+        wasmRequestBlobFetch(JSON.stringify(identity), hash),
+    ) as Envelope;
 }
 
 export { WasmPairKeyCache as PairKeyCache, WasmRoomRules as RoomRules };

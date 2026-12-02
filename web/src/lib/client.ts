@@ -6,22 +6,51 @@ import {
     parseEndpoint,
     type RelayEndpoint,
 } from "./transport";
-import { downloadText } from "./ui";
+import { downloadBytes, downloadText, formatBytes } from "./ui";
 import { decryptVault, encryptVault } from "./vault";
 import * as protocol from "./wasm";
-import type { Envelope, Identity, RoomIdentity } from "./wasm";
+import type {
+    BlobManifest,
+    Envelope,
+    Identity,
+    PrivateBlobContent,
+    RoomIdentity,
+} from "./wasm";
 
 export type SyncState = "idle" | "syncing" | "offline" | "error";
+
+export interface Reaction {
+    emoji: string;
+    count: number;
+    mine: boolean;
+}
+
+export interface Attachment {
+    hash: string;
+    name: string;
+    mime: string;
+    size: number;
+}
+
+interface BlobMeta extends Attachment {
+    manifest: BlobManifest;
+    key?: string;
+    plainSize?: number;
+}
 
 export interface Message {
     eid: string;
     author: string;
     body: string;
+    channel: number | null;
     ts: number;
     depth: number;
     tc: number | null;
     envelopeJson: string;
     mine: boolean;
+    edited: boolean;
+    reactions: Reaction[];
+    attachment: Attachment | null;
 }
 
 export interface RoomSummary {
@@ -43,6 +72,7 @@ export interface DmMessage {
     ts: number;
     depth: number;
     mine: boolean;
+    attachment: Attachment | null;
 }
 
 export interface DmConversation extends DmContact {
@@ -51,11 +81,71 @@ export interface DmConversation extends DmContact {
     unread: number;
 }
 
+export interface TransferState {
+    active: boolean;
+    label: string;
+    done: number;
+    total: number;
+}
+
 const CHAT_CHANNEL = 1;
+const ATTACHMENT_PIECE_SIZE = 256 * 1024;
+const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_RULES = [
     { t: "join", allow: "*" },
     { t: "post", allow: "*" },
 ];
+
+function base64urlToBytes(value: string): Uint8Array {
+    const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+}
+
+function bytesToBase64url(bytes: Uint8Array): string {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function parseBlobMeta(content: Record<string, unknown> | null): BlobMeta | null {
+    if (!content) return null;
+    const hash = typeof content.hash === "string" ? content.hash : "";
+    const size = typeof content.size === "number" ? content.size : 0;
+    const pieceSize =
+        typeof content.piece_size === "number" ? content.piece_size : 0;
+    const pieces = Array.isArray(content.pieces)
+        ? content.pieces.filter((piece): piece is string => typeof piece === "string")
+        : [];
+    if (!hash || !size || !pieceSize || pieces.length === 0) return null;
+    return {
+        hash,
+        size,
+        name:
+            typeof content.name === "string" && content.name
+                ? content.name
+                : "attachment",
+        mime:
+            typeof content.mime === "string" && content.mime
+                ? content.mime
+                : "application/octet-stream",
+        manifest: { hash, size, piece_size: pieceSize, pieces },
+    };
+}
+
+function publicAttachment(meta: BlobMeta): Attachment {
+    return {
+        hash: meta.hash,
+        name: meta.name,
+        mime: meta.mime,
+        size: meta.plainSize ?? meta.size,
+    };
+}
 
 function randomId(): string {
     if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -81,6 +171,103 @@ function previewOf(body: string): string {
     return text.length > 44 ? `${text.slice(0, 44)}…` : text;
 }
 
+function editIsNewer(candidate: EnvelopeRecord, current: EnvelopeRecord): boolean {
+    if (candidate.depth !== current.depth) return candidate.depth > current.depth;
+    const candidateOrder = candidate.tc ?? candidate.ts;
+    const currentOrder = current.tc ?? current.ts;
+    if (candidateOrder !== currentOrder) return candidateOrder > currentOrder;
+    if (candidate.ts !== current.ts) return candidate.ts > current.ts;
+    return candidate.eid.localeCompare(current.eid) > 0;
+}
+
+function latestEdits(
+    records: EnvelopeRecord[],
+    blocked: string[],
+): Map<string, Map<string, EnvelopeRecord>> {
+    const edits = new Map<string, Map<string, EnvelopeRecord>>();
+    for (const record of records) {
+        if (record.type !== "room.edit" || !record.body) continue;
+        if (blocked.includes(record.signer)) continue;
+        let target: unknown;
+        try {
+            target = protocol.info(record.envelope).content?.target;
+        } catch {
+            continue;
+        }
+        if (typeof target !== "string" || !target) continue;
+        let bySigner = edits.get(target);
+        if (!bySigner) {
+            bySigner = new Map();
+            edits.set(target, bySigner);
+        }
+        const current = bySigner.get(record.signer);
+        if (!current || editIsNewer(record, current)) {
+            bySigner.set(record.signer, record);
+        }
+    }
+    return edits;
+}
+
+function roomReactions(
+    records: EnvelopeRecord[],
+    visibleMessages: Set<string>,
+    blocked: string[],
+    self: string | undefined,
+): Map<string, Reaction[]> {
+    const targets = new Map<
+        string,
+        Map<string, { authors: Set<string>; firstTs: number }>
+    >();
+    for (const record of records) {
+        if (record.type !== "room.react") continue;
+        if (blocked.includes(record.signer)) continue;
+        let target: unknown;
+        let emoji: unknown;
+        try {
+            const content = protocol.info(record.envelope).content;
+            target = content?.target;
+            emoji = content?.emoji;
+        } catch {
+            continue;
+        }
+        if (typeof target !== "string" || !visibleMessages.has(target)) {
+            continue;
+        }
+        if (typeof emoji !== "string" || !emoji) continue;
+        let byEmoji = targets.get(target);
+        if (!byEmoji) {
+            byEmoji = new Map();
+            targets.set(target, byEmoji);
+        }
+        let reaction = byEmoji.get(emoji);
+        if (!reaction) {
+            reaction = { authors: new Set(), firstTs: record.ts };
+            byEmoji.set(emoji, reaction);
+        }
+        reaction.authors.add(record.signer);
+    }
+
+    const output = new Map<string, Reaction[]>();
+    for (const [target, byEmoji] of targets) {
+        const reactions = [...byEmoji.entries()]
+            .map(([emoji, entry]) => ({
+                emoji,
+                count: entry.authors.size,
+                mine: self !== undefined && entry.authors.has(self),
+                firstTs: entry.firstTs,
+            }))
+            .sort(
+                (a, b) =>
+                    b.count - a.count ||
+                    a.firstTs - b.firstTs ||
+                    a.emoji.localeCompare(b.emoji),
+            )
+            .map(({ emoji, count, mine }) => ({ emoji, count, mine }));
+        output.set(target, reactions);
+    }
+    return output;
+}
+
 export function createTolooClient() {
     const [initialized, setInitialized] = createSignal(false);
     const [identity, setIdentity] = createSignal<Identity | null>(null);
@@ -97,6 +284,40 @@ export function createTolooClient() {
     const [activePub, setActivePub] = createSignal<string | null>(null);
     const [messages, setMessages] = createSignal<Message[]>([]);
     const [dmContacts, setDmContacts] = createSignal<DmContact[]>([]);
+    const [transfer, setTransfer] = createSignal<TransferState>({
+        active: false,
+        label: "",
+        done: 0,
+        total: 0,
+    });
+    let transferCancelled = false;
+
+    function beginTransfer(label: string): void {
+        transferCancelled = false;
+        setTransfer({ active: true, label, done: 0, total: 0 });
+    }
+
+    function progressTransfer(done: number, total: number): void {
+        setTransfer((current) => ({ ...current, active: true, done, total }));
+    }
+
+    function endTransfer(): void {
+        setTransfer({ active: false, label: "", done: 0, total: 0 });
+    }
+
+    function cancelTransfer(): void {
+        if (!transfer().active) return;
+        transferCancelled = true;
+        setTransfer((current) => ({
+            ...current,
+            label: "Cancelling transfer…",
+        }));
+    }
+
+    function checkTransfer(): void {
+        if (transferCancelled) throw new Error("Transfer cancelled.");
+    }
+
     const [dmMessages, setDmMessages] = createSignal<
         Record<string, DmMessage[]>
     >({});
@@ -152,6 +373,8 @@ export function createTolooClient() {
     let backgroundRoomIndex = 0;
     const dmCache = new protocol.PairKeyCache(64);
     const dmBodyCache = new Map<string, string>();
+    const dmBlobRefCache = new Map<string, string>();
+    const dmBlobCache = new Map<string, BlobMeta>();
     let dmReadMarks: Record<string, number> = {};
     let dmSyncInFlight = false;
     let vaultPassphrase: string | null = null;
@@ -187,11 +410,18 @@ export function createTolooClient() {
         const mark = rooms().find((room) => room.pub === roomPub)?.lastReadAt ?? 0;
         const self = identity()?.sigPub;
         const unread = new Set<string>();
+        const edits = latestEdits(records, blocked());
         let latest: EnvelopeRecord | null = null;
+        let latestBody = "";
         for (const record of records) {
             if (record.type !== "room.message" || !record.body) continue;
             if (blocked().includes(record.signer)) continue;
-            if (!latest || record.ts > latest.ts) latest = record;
+            const edit = edits.get(record.eid)?.get(record.signer);
+            const body = edit?.body ?? record.body;
+            if (!latest || record.ts > latest.ts) {
+                latest = record;
+                latestBody = body;
+            }
             if (record.ts > mark && record.signer !== self) {
                 unread.add(record.eid);
             }
@@ -200,7 +430,7 @@ export function createTolooClient() {
             ...current,
             [roomPub]: latest
                 ? {
-                      preview: previewOf(latest.body ?? ""),
+                      preview: previewOf(latestBody),
                       ts: latest.ts,
                       unread: unread.size,
                   }
@@ -556,20 +786,145 @@ export function createTolooClient() {
         return storeVerifiedResponses(raw);
     }
 
+    async function uploadBlobPieces(
+        manifest: BlobManifest,
+        pieces: Uint8Array[],
+    ): Promise<void> {
+        const currentIdentity = identity();
+        if (!currentIdentity) throw new Error("Create an identity first.");
+        const configured = relays();
+        if (configured.length === 0) throw new Error("Add a relay first.");
+        if (pieces.length !== manifest.pieces.length) {
+            throw new Error("Blob piece count mismatch.");
+        }
+        const total = pieces.length * configured.length;
+        let done = 0;
+        beginTransfer("Uploading attachment…");
+        try {
+            let uploaded = false;
+            const errors: string[] = [];
+            for (const relay of configured) {
+                try {
+                    for (let index = 0; index < pieces.length; index += 1) {
+                        checkTransfer();
+                        const envelope = protocol.makeBlobPush(
+                            currentIdentity,
+                            manifest,
+                            index,
+                        );
+                        const frame = protocol.encodeBlobPushFrame(
+                            envelope,
+                            manifest.pieces[index],
+                            pieces[index],
+                        );
+                        await connectionFor(relay).uploadFrame(frame);
+                        done += 1;
+                        progressTransfer(done, total);
+                    }
+                    uploaded = true;
+                } catch (error) {
+                    if (error instanceof Error && error.message.startsWith("Transfer cancelled")) {
+                        throw error;
+                    }
+                    errors.push(`${relay.url}: ${errorText(error)}`);
+                }
+            }
+            if (!uploaded) {
+                throw new Error(errors[0] ?? "Blob upload failed.");
+            }
+        } finally {
+            endTransfer();
+        }
+    }
+
+    async function downloadBlobPieces(
+        manifest: BlobManifest,
+    ): Promise<Uint8Array[]> {
+        const currentIdentity = identity();
+        if (!currentIdentity) throw new Error("Create an identity first.");
+        const configured = relays();
+        if (configured.length === 0) throw new Error("Add a relay first.");
+        const total = manifest.pieces.length;
+        const pieces: Array<Uint8Array | undefined> = Array.from(
+            { length: total },
+            () => undefined,
+        );
+        const errors: string[] = [];
+        let done = 0;
+        beginTransfer("Downloading attachment…");
+        try {
+            for (const relay of configured) {
+                if (pieces.every((piece) => piece !== undefined)) break;
+                let relayFailed = false;
+                for (let index = 0; index < total; index += 1) {
+                    if (pieces[index]) continue;
+                    checkTransfer();
+                    try {
+                        const envelope = protocol.blobFetchRequest(
+                            currentIdentity,
+                            manifest.pieces[index],
+                        );
+                        const frame = await connectionFor(relay).requestFrame(
+                            JSON.stringify(envelope),
+                        );
+                        const decoded = protocol.decodeBlobPieceFrame(frame);
+                        if (decoded.hash !== manifest.pieces[index]) {
+                            throw new Error("Relay sent the wrong blob piece.");
+                        }
+                        pieces[index] = base64urlToBytes(decoded.data);
+                        done += 1;
+                        progressTransfer(done, total);
+                    } catch (error) {
+                        if (
+                            error instanceof Error &&
+                            error.message.startsWith("Transfer cancelled")
+                        ) {
+                            throw error;
+                        }
+                        errors.push(
+                            `${relay.url} piece ${index}: ${errorText(error)}`,
+                        );
+                        relayFailed = true;
+                    }
+                }
+                if (!relayFailed && pieces.every((piece) => piece !== undefined)) {
+                    break;
+                }
+            }
+            if (pieces.some((piece) => piece === undefined)) {
+                throw new Error(errors[0] ?? "Blob download failed.");
+            }
+            return pieces as Uint8Array[];
+        } finally {
+            endTransfer();
+        }
+    }
+
     async function refreshRoom(roomPub: string): Promise<void> {
         const records = await db.roomEnvelopes(roomPub);
         const currentIdentity = identity();
         const isActive = activePub() === roomPub;
+        const edits = latestEdits(records, blocked());
 
         const deleted = new Set<string>();
+        const blobs = new Map<string, BlobMeta>();
         for (const record of records) {
-            if (record.type !== "room.delete") continue;
-            try {
-                const content = protocol.info(record.envelope).content;
-                const target = content?.target;
-                if (typeof target === "string") deleted.add(target);
-            } catch {
-                // Ignore malformed deletion records.
+            if (record.type === "room.delete") {
+                try {
+                    const content = protocol.info(record.envelope).content;
+                    const target = content?.target;
+                    if (typeof target === "string") deleted.add(target);
+                } catch {
+                    // Ignore malformed deletion records.
+                }
+            } else if (record.type === "room.blob") {
+                try {
+                    const content = protocol.info(record.envelope).content;
+                    const meta = parseBlobMeta(content);
+                    if (meta) blobs.set(record.eid, meta);
+                } catch {
+                    // Ignore malformed blob metadata.
+                }
             }
         }
         const best = new Map<string, EnvelopeRecord>();
@@ -583,17 +938,43 @@ export function createTolooClient() {
                 best.set(record.eid, record);
             }
         }
+        const reactionMap = roomReactions(
+            records,
+            new Set(best.keys()),
+            blocked(),
+            currentIdentity?.sigPub,
+        );
         const list: Message[] = [...best.values()]
-            .map((record) => ({
-                eid: record.eid,
-                author: record.signer,
-                body: record.body ?? "",
-                ts: record.ts,
-                depth: record.depth,
-                tc: record.tc,
-                envelopeJson: record.envelope,
-                mine: record.signer === currentIdentity?.sigPub,
-            }))
+            .map((record) => {
+                const applied = edits.get(record.eid)?.get(record.signer) ?? null;
+                let attachment: Attachment | null = null;
+                try {
+                    const content = protocol.info(record.envelope).content;
+                    const blobId = Array.isArray(content?.blobs)
+                        ? content.blobs[0]
+                        : null;
+                    if (typeof blobId === "string") {
+                        const meta = blobs.get(blobId);
+                        if (meta) attachment = publicAttachment(meta);
+                    }
+                } catch {
+                    // Attachment metadata is optional.
+                }
+                return {
+                    eid: record.eid,
+                    author: record.signer,
+                    body: applied?.body ?? record.body ?? "",
+                    channel: record.channel,
+                    ts: record.ts,
+                    depth: record.depth,
+                    tc: record.tc,
+                    envelopeJson: record.envelope,
+                    mine: record.signer === currentIdentity?.sigPub,
+                    edited: applied !== null,
+                    reactions: reactionMap.get(record.eid) ?? [],
+                    attachment,
+                };
+            })
             .sort((a, b) => a.ts - b.ts || a.eid.localeCompare(b.eid));
         if (isActive) {
             const previous = messages();
@@ -997,6 +1378,240 @@ export function createTolooClient() {
         }
     }
 
+    async function attachmentBytes(file: File): Promise<Uint8Array> {
+        if (file.size === 0) throw new Error("Attachment is empty.");
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+            throw new Error("Attachment is too large (max 16 MiB).");
+        }
+        return new Uint8Array(await file.arrayBuffer());
+    }
+
+    async function sendRoomAttachment(file: File): Promise<void> {
+        const currentIdentity = identity();
+        const room = activeRoom();
+        if (!currentIdentity) throw new Error("Create an identity first.");
+        if (!room) throw new Error("Select a room first.");
+        const bytes = await attachmentBytes(file);
+        const split = protocol.splitBlob(bytes, ATTACHMENT_PIECE_SIZE);
+        const pieces = split.pieces.map(base64urlToBytes);
+        await uploadBlobPieces(split.manifest, pieces);
+
+        const name = file.name.slice(0, 256) || "attachment";
+        const mime = (file.type || "application/octet-stream").slice(0, 128);
+        const blobDraft = protocol.roomBlob(
+            currentIdentity,
+            room.pub,
+            CHAT_CHANNEL,
+            split.manifest,
+            mime,
+            name,
+        );
+        const blobInfo = protocol.info(blobDraft);
+        const blobOutgoing = room.roomIdentity
+            ? protocol.commitEnvelope(
+                  blobDraft,
+                  room.roomIdentity,
+                  Math.max(Date.now(), blobInfo.ts),
+              )
+            : blobDraft;
+        await storeEnvelopeJson(JSON.stringify(blobOutgoing));
+
+        const messageDraft = protocol.roomMessage(
+            currentIdentity,
+            room.pub,
+            CHAT_CHANNEL,
+            name,
+            [blobInfo.eid],
+        );
+        const messageInfo = protocol.info(messageDraft);
+        const messageOutgoing = room.roomIdentity
+            ? protocol.commitEnvelope(
+                  messageDraft,
+                  room.roomIdentity,
+                  Math.max(Date.now(), messageInfo.ts),
+              )
+            : messageDraft;
+        await storeEnvelopeJson(JSON.stringify(messageOutgoing));
+        await refreshRoom(room.pub);
+
+        if (relays().length > 0) {
+            const offers = room.roomCreate
+                ? [
+                      JSON.parse(room.roomCreate) as Envelope,
+                      blobOutgoing,
+                      messageOutgoing,
+                  ]
+                : [blobOutgoing, messageOutgoing];
+            try {
+                await requestFromRelays(
+                    offers,
+                    [room.pub],
+                    roomCursors.get(room.pub) ?? 0,
+                    200,
+                );
+            } catch (error) {
+                notify(
+                    `Attachment saved locally; relay publish failed: ${errorText(error)}`,
+                    "error",
+                );
+            }
+            await refreshRoom(room.pub);
+        } else {
+            notify("Attachment saved locally. Add a relay to deliver it.", "info");
+        }
+        notify(`Attached ${name} (${formatBytes(bytes.length)}).`, "success");
+    }
+
+    async function sendDmAttachment(peer: string, file: File): Promise<void> {
+        const currentIdentity = identity();
+        if (!currentIdentity) throw new Error("Create an identity first.");
+        const contact = dmContacts().find((item) => item.sigPub === peer);
+        if (!contact) throw new Error("Add the recipient first.");
+        const bytes = await attachmentBytes(file);
+        const encrypted = protocol.encryptBlob(bytes, ATTACHMENT_PIECE_SIZE);
+        const pieces = encrypted.pieces.map(base64urlToBytes);
+        await uploadBlobPieces(encrypted.manifest, pieces);
+
+        const name = file.name.slice(0, 256) || "attachment";
+        const mime = (file.type || "application/octet-stream").slice(0, 128);
+        const blobEnvelope = JSON.parse(
+            dmCache.makeBlob(
+                JSON.stringify(currentIdentity),
+                peer,
+                contact.encPub,
+                JSON.stringify(encrypted.manifest),
+                encrypted.key,
+                encrypted.plainSize,
+                mime,
+                name,
+            ),
+        ) as Envelope;
+        const blobInfo = protocol.info(blobEnvelope);
+        await storeEnvelopeJson(JSON.stringify(blobEnvelope));
+        const messageEnvelope = protocol.makePrivateMessage(
+            dmCache,
+            currentIdentity,
+            peer,
+            contact.encPub,
+            name,
+            [blobInfo.eid],
+        );
+        const messageRecord = await storeEnvelopeJson(
+            JSON.stringify(messageEnvelope),
+        );
+        dmBodyCache.set(messageRecord.eid, name);
+        dmBlobRefCache.set(messageRecord.eid, blobInfo.eid);
+        dmBlobCache.set(blobInfo.eid, {
+            hash: encrypted.manifest.hash,
+            name,
+            mime,
+            size: encrypted.manifest.size,
+            manifest: encrypted.manifest,
+            key: encrypted.key,
+            plainSize: encrypted.plainSize,
+        });
+        setActiveDm(peer);
+
+        if (relays().length > 0) {
+            try {
+                await requestFromRelays(
+                    [blobEnvelope, messageEnvelope],
+                    [],
+                    0,
+                    200,
+                    ["private.message", "private.blob"],
+                );
+            } catch (error) {
+                notify(
+                    `Encrypted attachment saved locally; relay publish failed: ${errorText(error)}`,
+                    "error",
+                );
+            }
+        } else {
+            notify("Encrypted attachment saved locally. Add a relay.", "info");
+        }
+        await refreshDms();
+        notify(
+            `Encrypted ${name} (${formatBytes(bytes.length)}).`,
+            "success",
+        );
+    }
+
+    async function findRoomBlob(hash: string): Promise<BlobMeta | null> {
+        const room = activeRoom();
+        if (!room) return null;
+        const records = await db.roomEnvelopes(room.pub);
+        for (const record of records) {
+            if (record.type !== "room.blob") continue;
+            try {
+                const meta = parseBlobMeta(protocol.info(record.envelope).content);
+                if (meta?.hash === hash) return meta;
+            } catch {
+                // Ignore malformed metadata.
+            }
+        }
+        return null;
+    }
+
+    function findDmBlob(hash: string): BlobMeta | null {
+        for (const meta of dmBlobCache.values()) {
+            if (meta.hash === hash) return meta;
+        }
+        return null;
+    }
+
+    async function downloadRoomAttachment(
+        attachment: Attachment,
+    ): Promise<void> {
+        const meta = await findRoomBlob(attachment.hash);
+        if (!meta) throw new Error("Attachment metadata not found.");
+        if (meta.size > MAX_ATTACHMENT_BYTES) {
+            throw new Error("Attachment is too large to download.");
+        }
+        const pieces = await downloadBlobPieces(meta.manifest);
+        const data = protocol.assembleBlob(
+            meta.manifest,
+            pieces.map(bytesToBase64url),
+        );
+        downloadBytes(data, attachment.name, attachment.mime);
+    }
+
+    async function downloadDmAttachment(
+        attachment: Attachment,
+    ): Promise<void> {
+        if (findDmBlob(attachment.hash) === null) {
+            await refreshDms();
+        }
+        const meta = findDmBlob(attachment.hash);
+        if (!meta?.key || meta.plainSize === undefined) {
+            throw new Error("Attachment metadata not found.");
+        }
+        if (meta.plainSize > MAX_ATTACHMENT_BYTES) {
+            throw new Error("Attachment is too large to download.");
+        }
+        if (meta.manifest.size > MAX_ATTACHMENT_BYTES + 1024 * 1024) {
+            throw new Error("Encrypted attachment is too large to download.");
+        }
+        const pieces = await downloadBlobPieces(meta.manifest);
+        const total = pieces.reduce((sum, piece) => sum + piece.length, 0);
+        if (total !== meta.manifest.size) {
+            throw new Error("Encrypted attachment size mismatch.");
+        }
+        const encrypted = new Uint8Array(total);
+        let offset = 0;
+        for (const piece of pieces) {
+            encrypted.set(piece, offset);
+            offset += piece.length;
+        }
+        const data = protocol.decryptBlob(
+            meta.manifest,
+            encrypted,
+            meta.key,
+            meta.plainSize,
+        );
+        downloadBytes(data, attachment.name, attachment.mime);
+    }
+
     async function renameRoom(
         nameInput: string,
         roomPub = activePub(),
@@ -1053,6 +1668,69 @@ export function createTolooClient() {
         const text = protocol.encodeFile(envelopes);
         downloadText(text, `toloo-${roomPub.slice(0, 8)}.toloo`, "text/plain");
         notify(`Exported ${records.length} envelope(s).`, "success");
+    }
+
+    async function reactMessage(
+        targetEid: string,
+        channel: number,
+        emoji: string,
+    ): Promise<void> {
+        const currentIdentity = identity();
+        const room = activeRoom();
+        const reactionValue = emoji.trim();
+        if (!currentIdentity) throw new Error("Create an identity first.");
+        if (!room) throw new Error("Select a room first.");
+        if (!reactionValue) return;
+        const reaction = protocol.roomReact(
+            currentIdentity,
+            room.pub,
+            channel,
+            targetEid,
+            reactionValue,
+        );
+        const outgoing = room.roomIdentity
+            ? protocol.commitEnvelope(
+                  reaction,
+                  room.roomIdentity,
+                  Math.max(Date.now(), protocol.info(reaction).ts),
+              )
+            : reaction;
+        await storeEnvelopeJson(JSON.stringify(outgoing));
+        await refreshRoom(room.pub);
+        await publishEnvelopes(room, [outgoing]);
+        await refreshRoom(room.pub);
+    }
+
+    async function editMessage(
+        targetEid: string,
+        channel: number,
+        bodyInput: string,
+    ): Promise<void> {
+        const currentIdentity = identity();
+        const room = activeRoom();
+        const body = bodyInput.trim();
+        if (!currentIdentity) throw new Error("Create an identity first.");
+        if (!room) throw new Error("Select a room first.");
+        if (!body) return;
+        const edit = protocol.roomEdit(
+            currentIdentity,
+            room.pub,
+            channel,
+            targetEid,
+            body,
+        );
+        const outgoing = room.roomIdentity
+            ? protocol.commitEnvelope(
+                  edit,
+                  room.roomIdentity,
+                  Math.max(Date.now(), protocol.info(edit).ts),
+              )
+            : edit;
+        await storeEnvelopeJson(JSON.stringify(outgoing));
+        await refreshRoom(room.pub);
+        await publishEnvelopes(room, [outgoing]);
+        await refreshRoom(room.pub);
+        notify("Message edited.", "success");
     }
 
     async function deleteMessage(targetEid: string): Promise<void> {
@@ -1216,6 +1894,8 @@ export function createTolooClient() {
     function resetDmState(): void {
         dmCache.clear();
         dmBodyCache.clear();
+        dmBlobRefCache.clear();
+        dmBlobCache.clear();
         setActiveDm(null);
         setDmMessages({});
         setDmSummaries({});
@@ -1287,17 +1967,103 @@ export function createTolooClient() {
             setDmSummaries({});
             return;
         }
-        const records = await db.envelopesByType("private.message");
+        const [messageRecords, blobRecords] = await Promise.all([
+            db.envelopesByType("private.message"),
+            db.envelopesByType("private.blob"),
+        ]);
+        let contacts = [...dmContacts()];
+        let contactsChanged = false;
+
+        const noteSender = (info: protocol.EnvelopeInfo): void => {
+            const mine = info.signer === currentIdentity.sigPub;
+            if (mine) return;
+            const peer = info.signer;
+            const senderEncPub =
+                typeof info.content?.from === "string" ? info.content.from : "";
+            if (!peer || !senderEncPub) return;
+            const existing = contacts.find((contact) => contact.sigPub === peer);
+            if (existing?.encPub === senderEncPub) return;
+            if (existing) {
+                existing.encPub = senderEncPub;
+                contacts = [...contacts];
+            } else {
+                contacts = [
+                    ...contacts,
+                    {
+                        sigPub: peer,
+                        encPub: senderEncPub,
+                        name: shortNodeName(peer),
+                    },
+                ];
+            }
+            contactsChanged = true;
+        };
+
+        for (const record of [...messageRecords, ...blobRecords]) {
+            try {
+                noteSender(protocol.info(record.envelope));
+            } catch {
+                // Ignore malformed private events.
+            }
+        }
+
         const best = new Map<string, EnvelopeRecord>();
-        for (const record of records) {
+        for (const record of messageRecords) {
             const previous = best.get(record.eid);
             if (!previous || record.depth > previous.depth) {
                 best.set(record.eid, record);
             }
         }
 
-        let contacts = [...dmContacts()];
-        let contactsChanged = false;
+        dmBlobCache.clear();
+        for (const record of blobRecords) {
+            let envelope: Envelope;
+            let info: protocol.EnvelopeInfo;
+            try {
+                envelope = JSON.parse(record.envelope) as Envelope;
+                info = protocol.info(envelope);
+            } catch {
+                continue;
+            }
+            const mine = info.signer === currentIdentity.sigPub;
+            const peer = mine ? info.to : info.signer;
+            if (!peer) continue;
+            const contact = contacts.find((item) => item.sigPub === peer);
+            let content: PrivateBlobContent | null = null;
+            try {
+                const opened = mine
+                    ? contact?.encPub
+                        ? protocol.openSentPrivateMessage(
+                              dmCache,
+                              envelope,
+                              currentIdentity,
+                              contact.encPub,
+                          )
+                        : null
+                    : protocol.openPrivateMessage(
+                          dmCache,
+                          envelope,
+                          currentIdentity,
+                      );
+                content = opened as unknown as PrivateBlobContent | null;
+            } catch {
+                continue;
+            }
+            const meta = parseBlobMeta(
+                content as unknown as Record<string, unknown> | null,
+            );
+            if (!meta || typeof content?.blob_key !== "string") continue;
+            const plainSize =
+                typeof content.plain_size === "number"
+                    ? content.plain_size
+                    : meta.size;
+            dmBlobCache.set(record.eid, {
+                ...meta,
+                key: content.blob_key,
+                plainSize,
+            });
+        }
+
         const acks: Envelope[] = [];
         const threads: Record<string, DmMessage[]> = {};
         for (const record of best.values()) {
@@ -1312,32 +2078,6 @@ export function createTolooClient() {
             const mine = info.signer === currentIdentity.sigPub;
             const peer = mine ? info.to : info.signer;
             if (!peer) continue;
-
-            const existingContact = contacts.find(
-                (contact) => contact.sigPub === peer,
-            );
-            if (!mine) {
-                const senderEncPub =
-                    typeof info.content?.from === "string"
-                        ? info.content.from
-                        : "";
-                if (senderEncPub && existingContact?.encPub !== senderEncPub) {
-                    if (existingContact) {
-                        existingContact.encPub = senderEncPub;
-                        contacts = [...contacts];
-                    } else {
-                        contacts = [
-                            ...contacts,
-                            {
-                                sigPub: peer,
-                                encPub: senderEncPub,
-                                name: shortNodeName(peer),
-                            },
-                        ];
-                    }
-                    contactsChanged = true;
-                }
-            }
 
             let body = dmBodyCache.get(record.eid);
             if (body === undefined) {
@@ -1363,12 +2103,20 @@ export function createTolooClient() {
                         typeof content?.body === "string"
                             ? content.body
                             : "(empty message)";
+                    const blobId = Array.isArray(content?.blobs)
+                        ? content.blobs[0]
+                        : null;
+                    if (typeof blobId === "string") {
+                        dmBlobRefCache.set(record.eid, blobId);
+                    }
                 } catch {
                     body = "(unable to decrypt)";
                 }
                 dmBodyCache.set(record.eid, body);
             }
 
+            const blobId = dmBlobRefCache.get(record.eid);
+            const blob = blobId ? dmBlobCache.get(blobId) : undefined;
             (threads[peer] ??= []).push({
                 eid: record.eid,
                 peer,
@@ -1376,6 +2124,7 @@ export function createTolooClient() {
                 ts: info.ts,
                 depth: record.depth,
                 mine,
+                attachment: blob ? publicAttachment(blob) : null,
             });
 
             if (!mine && record.depth === 1) {
@@ -1453,7 +2202,7 @@ export function createTolooClient() {
                 [currentIdentity.sigPub],
                 0,
                 500,
-                ["private.message"],
+                ["private.message", "private.blob"],
             );
             await refreshDms();
         } catch (error) {
@@ -1560,6 +2309,8 @@ export function createTolooClient() {
         syncState,
         syncing,
         lastSync,
+        transfer,
+        cancelTransfer,
         load,
         unlockVault,
         setupVault,
@@ -1579,6 +2330,12 @@ export function createTolooClient() {
         sendDm,
         syncRoom,
         sendMessage,
+        sendAttachment: sendRoomAttachment,
+        sendDmAttachment,
+        downloadRoomAttachment,
+        downloadDmAttachment,
+        reactMessage,
+        editMessage,
         renameRoom,
         leaveRoom,
         exportRoomMessages,

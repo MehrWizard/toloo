@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AppIcon, Avatar, DropdownItem, DropdownSeparator, IconButton, MessageGutter, TextField } from "components.slint";
 import { MessageRow } from "models.slint";
@@ -16,6 +16,7 @@ export component ChatPane inherits Rectangle {
     in property <bool> has-room: false;
     in property <bool> show-back: false;
     in property <bool> room-has-key: false;
+    in property <bool> dm-mode: false;
     in property <bool> rtl: false;
     in-out property <string> message-input: "";
     in-out property <bool> emoji-open: false;
@@ -28,6 +29,10 @@ export component ChatPane inherits Rectangle {
     callback leave-room(string);
     callback remove-room(string);
     callback send-message(string);
+    callback send-dm(string);
+    callback attach-file();
+    callback download-attachment(string, string);
+    callback sync-dms();
     callback open-settings();
     callback copy-text(string);
     callback flag-message(string, string, string);
@@ -45,12 +50,14 @@ export component ChatPane inherits Rectangle {
     private property <length> menu-x: 0px;
     private property <length> menu-y: 0px;
     private property <length> menu-width: 224px;
-    private property <length> menu-height: root.menu-mine ? 261px : 216px;
+    private property <length> menu-height: root.dm-mode ? 46px
+        : root.menu-mine ? 261px : 216px;
     private property <length> room-menu-x: 0px;
     private property <length> room-menu-y: 0px;
     private property <length> room-menu-width: 224px;
     private property <length> room-menu-height: 303px;
     in-out property <[string]> selected-eids: [];
+    private property <bool> can-send: (root.has-room || root.dm-mode) && root.message-input != "";
     private property <bool> selection-dragging: false;
     private property <length> selection-y: 0px;
     private property <int> selection-last-index: -1;
@@ -154,22 +161,28 @@ export component ChatPane inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                if root.has-room && !root.show-back : IconButton {
+                if root.has-room && (!root.show-back || root.dm-mode) : IconButton {
                     icon: @image-url("../../assets/icons/sync.svg");
                     tint: Theme.text-2;
-                    clicked => { root.sync-room(); }
+                    clicked => {
+                        if root.dm-mode {
+                            root.sync-dms();
+                        } else {
+                            root.sync-room();
+                        }
+                    }
                 }
-                if root.has-room && !root.show-back : IconButton {
+                if root.has-room && !root.show-back && !root.dm-mode : IconButton {
                     icon: @image-url("../../assets/icons/share.svg");
                     tint: Theme.text-2;
                     clicked => { root.share-room(); }
                 }
-                if root.has-room && !root.show-back : IconButton {
+                if root.has-room && !root.show-back && !root.dm-mode : IconButton {
                     icon: @image-url("../../assets/icons/export.svg");
                     tint: Theme.text-2;
                     clicked => { root.export-room(); }
                 }
-                if root.has-room : room-more := IconButton {
+                if root.has-room && !root.dm-mode : room-more := IconButton {
                     icon: @image-url("../../assets/icons/more.svg");
                     tint: Theme.text-2;
                     clicked => {
@@ -189,9 +202,12 @@ export component ChatPane inherits Rectangle {
         }
         Rectangle { height: 1px; background: Theme.border; }
 
-        if !root.has-room : Rectangle {
+        Rectangle {
             vertical-stretch: 1;
-            VerticalLayout {
+
+            if !root.has-room : VerticalLayout {
+                width: 100%;
+                height: 100%;
                 alignment: center;
                 cross-axis-alignment: center;
                 spacing: 10px;
@@ -207,29 +223,28 @@ export component ChatPane inherits Rectangle {
                     horizontal-alignment: center;
                 }
             }
-        }
 
-        if root.has-room : messages-scroll := ScrollView {
-            vertical-stretch: 1;
-            vertical-scrollbar-policy: always-off;
-            VerticalLayout {
-                padding: 12px;
-                spacing: 9px;
+            if root.has-room && root.messages.length == 0 : Text {
+                text: "No messages yet.\nSay hello.";
+                color: Theme.muted;
+                font-size: Theme.font-ui;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                width: 100%;
+                height: 100%;
+            }
 
-                if root.messages.length == 0 : Rectangle {
-                    height: 170px;
-                    Text {
-                        text: "No messages yet.\nSay hello.";
-                        color: Theme.muted;
-                        font-size: Theme.font-ui;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        width: 100%;
-                        height: 100%;
-                    }
-                }
-
+            messages-scroll := ListView {
+                visible: root.has-room && root.messages.length > 0;
+                width: parent.width;
+                height: parent.height;
+                vertical-scrollbar-policy: always-off;
                 for message[index] in root.messages : HorizontalLayout {
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: index == 0 ? 12px : 0px;
+                    padding-bottom: index == root.messages.length - 1 ? 12px : 9px;
                     spacing: 8px;
                     alignment: message.mine
                         ? (root.rtl ? start : end)
@@ -274,7 +289,52 @@ export component ChatPane inherits Rectangle {
                             VerticalLayout {
                                 padding: 9px;
                                 spacing: 3px;
-                                TextInput {
+                                if message.attachment-name != "" : Rectangle {
+                                    height: 48px;
+                                    border-radius: Theme.radius-sm;
+                                    background: Theme.bg;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        alignment: center;
+                                        AppIcon {
+                                            source: @image-url("../../assets/icons/file.svg");
+                                            icon-size: 20px;
+                                            tint: Theme.accent;
+                                        }
+                                        VerticalLayout {
+                                            spacing: 1px;
+                                            horizontal-stretch: 1;
+                                            Text {
+                                                text: message.attachment-name;
+                                                color: Theme.text;
+                                                font-size: Theme.font-ui;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: message.attachment-size + " · " + message.attachment-mime;
+                                                color: Theme.muted;
+                                                font-size: Theme.font-xs;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        Text {
+                                            text: "Save";
+                                            color: Theme.accent;
+                                            font-size: Theme.font-xs;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    TouchArea {
+                                        clicked => {
+                                            root.download-attachment(message.attachment-hash, message.attachment-name);
+                                        }
+                                    }
+                                }
+                                if message.body != "" : TextInput {
                                     text: message.body;
                                     read-only: true;
                                     single-line: false;
@@ -366,7 +426,7 @@ export component ChatPane inherits Rectangle {
                         icon: @image-url("../../assets/icons/emoji.svg");
                         tint: Theme.text-2;
                         button-size: 40px;
-                        layout-order: root.rtl ? 2 : 0;
+                        layout-order: root.rtl ? 3 : 0;
                         clicked => {
                             if (root.has-room) {
                                 if (root.emoji-open) {
@@ -378,21 +438,35 @@ export component ChatPane inherits Rectangle {
                             }
                         }
                     }
+                    attach-button := IconButton {
+                        icon: @image-url("../../assets/icons/file.svg");
+                        tint: root.has-room ? Theme.text-2 : Theme.muted;
+                        button-size: 40px;
+                        enabled: root.has-room;
+                        layout-order: root.rtl ? 2 : 1;
+                        clicked => { root.attach-file(); }
+                    }
                     Rectangle {
                         horizontal-stretch: 1;
                         height: 40px;
-                        layout-order: 1;
+                        layout-order: root.rtl ? 1 : 2;
                         input-field := TextField {
                             width: 100%;
                             height: 100%;
                             text <=> root.message-input;
-                            placeholder: root.has-room ? "Message…" : "Select a room first";
-                            enabled: root.has-room;
+                            placeholder: root.dm-mode
+                                ? "Encrypted message…"
+                                : root.has-room ? "Message…" : "Select a room first";
+                            enabled: root.has-room || root.dm-mode;
                             rtl: root.rtl;
                             field-height: 40px;
                             accepted => {
-                                if (root.has-room && root.message-input != "") {
-                                    root.send-message(root.message-input);
+                                if (root.can-send) {
+                                    if root.dm-mode {
+                                        root.send-dm(root.message-input);
+                                    } else {
+                                        root.send-message(root.message-input);
+                                    }
                                     root.message-input = "";
                                 }
                             }
@@ -407,9 +481,9 @@ export component ChatPane inherits Rectangle {
                     Rectangle {
                         width: 44px;
                         height: 40px;
-                        layout-order: root.rtl ? 0 : 2;
+                        layout-order: root.rtl ? 0 : 3;
                         border-radius: Theme.radius-sm;
-                        background: root.has-room && root.message-input != ""
+                        background: root.can-send
                             ? Theme.accent : Theme.surface-2;
                         AppIcon {
                             source: @image-url("../../assets/icons/send.svg");
@@ -417,12 +491,16 @@ export component ChatPane inherits Rectangle {
                             height: 19px;
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
-                            tint: root.has-room && root.message-input != "" ? #1a0d08 : Theme.muted;
+                            tint: root.can-send ? #1a0d08 : Theme.muted;
                         }
                         TouchArea {
-                            enabled: root.has-room && root.message-input != "";
+                            enabled: root.can-send;
                             clicked => {
-                                root.send-message(root.message-input);
+                                if root.dm-mode {
+                                    root.send-dm(root.message-input);
+                                } else {
+                                    root.send-message(root.message-input);
+                                }
                                 root.message-input = "";
                             }
                         }
@@ -466,7 +544,7 @@ export component ChatPane inherits Rectangle {
                     root.clear-selected();
                 }
             }
-            IconButton {
+            if !root.dm-mode : IconButton {
                 icon: @image-url("../../assets/icons/trash.svg");
                 tint: Theme.danger;
                 clicked => {
@@ -513,7 +591,7 @@ export component ChatPane inherits Rectangle {
                         root.copy-text(root.menu-body);
                     }
                 }
-                DropdownItem {
+                if !root.dm-mode : DropdownItem {
                     icon: @image-url("../../assets/icons/flag.svg");
                     label: "Flag as spam";
                     tint: Theme.warn;
@@ -522,7 +600,7 @@ export component ChatPane inherits Rectangle {
                         root.flag-message(root.room-id-full, root.menu-eid, "spam");
                     }
                 }
-                DropdownItem {
+                if !root.dm-mode : DropdownItem {
                     icon: @image-url("../../assets/icons/block.svg");
                     label: "Block author";
                     tint: Theme.danger;
@@ -531,7 +609,7 @@ export component ChatPane inherits Rectangle {
                         root.block-node(root.menu-author-id, "block", "");
                     }
                 }
-                DropdownItem {
+                if !root.dm-mode : DropdownItem {
                     icon: @image-url("../../assets/icons/check.svg");
                     label: "Attest +";
                     tint: Theme.success;
@@ -540,7 +618,7 @@ export component ChatPane inherits Rectangle {
                         root.attest-node(root.menu-author-id, "positive");
                     }
                 }
-                DropdownItem {
+                if !root.dm-mode : DropdownItem {
                     icon: @image-url("../../assets/icons/close.svg");
                     label: "Attest −";
                     tint: Theme.danger;
@@ -549,8 +627,8 @@ export component ChatPane inherits Rectangle {
                         root.attest-node(root.menu-author-id, "negative");
                     }
                 }
-                if root.menu-mine : DropdownSeparator {}
-                if root.menu-mine : DropdownItem {
+                if !root.dm-mode && root.menu-mine : DropdownSeparator {}
+                if !root.dm-mode && root.menu-mine : DropdownItem {
                     icon: @image-url("../../assets/icons/trash.svg");
                     label: "Delete message";
                     tint: Theme.danger;

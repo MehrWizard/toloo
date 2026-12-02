@@ -17,15 +17,19 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import java.io.File
 import java.lang.ref.WeakReference
 
 class TolooActivity : NativeActivity() {
     private var pendingSaveText: String? = null
+    private var pendingSavePath: String? = null
 
     private external fun nativeOnFilePicked(text: String)
     private external fun nativeOnFileStatus(message: String)
+    private external fun nativeOnAttachment(path: String, name: String, mime: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         startedAt = SystemClock.elapsedRealtime()
@@ -53,21 +57,74 @@ class TolooActivity : NativeActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_OPEN_FILE && requestCode != REQUEST_SAVE_FILE) {
+        if (requestCode != REQUEST_OPEN_FILE &&
+            requestCode != REQUEST_SAVE_FILE &&
+            requestCode != REQUEST_OPEN_ATTACHMENT &&
+            requestCode != REQUEST_SAVE_ATTACHMENT
+        ) {
             return
         }
         if (resultCode != Activity.RESULT_OK) {
             pendingSaveText = null
+            pendingSavePath?.let { File(it).delete() }
+            pendingSavePath = null
             nativeOnFileStatus("File selection cancelled")
             return
         }
         val uri = data?.data
         if (uri == null) {
             pendingSaveText = null
+            pendingSavePath?.let { File(it).delete() }
+            pendingSavePath = null
             nativeOnFileStatus("No file selected")
             return
         }
         when (requestCode) {
+            REQUEST_OPEN_ATTACHMENT -> {
+                try {
+                    val name = displayName(uri) ?: "attachment"
+                    val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                    val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+                    val target = File(cacheDir, "toloo-upload-${System.currentTimeMillis()}-$safeName")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output ->
+                            val copied = copyLimited(input, output, MAX_ATTACHMENT_BYTES)
+                            if (copied == null) {
+                                target.delete()
+                                nativeOnFileStatus("Selected file is too large (max 16 MiB)")
+                                return
+                            }
+                        }
+                    } ?: throw IllegalStateException("Could not open file")
+                    if (target.length() == 0L) {
+                        target.delete()
+                        nativeOnFileStatus("Selected file is empty")
+                        return
+                    }
+                    nativeOnAttachment(target.absolutePath, name, mime)
+                } catch (error: Exception) {
+                    nativeOnFileStatus("Could not read attachment: ${error.message}")
+                }
+            }
+            REQUEST_SAVE_ATTACHMENT -> {
+                val path = pendingSavePath
+                pendingSavePath = null
+                if (path == null) {
+                    nativeOnFileStatus("Nothing to save")
+                    return
+                }
+                val source = File(path)
+                try {
+                    contentResolver.openOutputStream(uri)?.use { output ->
+                        source.inputStream().use { input -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("Could not open destination")
+                    nativeOnFileStatus("File saved")
+                } catch (error: Exception) {
+                    nativeOnFileStatus("Could not save file: ${error.message}")
+                } finally {
+                    source.delete()
+                }
+            }
             REQUEST_OPEN_FILE -> {
                 try {
                     val input = contentResolver.openInputStream(uri)
@@ -109,6 +166,33 @@ class TolooActivity : NativeActivity() {
         }
     }
 
+    private fun displayName(uri: android.net.Uri): String? {
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) {
+                return cursor.getString(index)
+            }
+        }
+        return null
+    }
+
+    private fun copyLimited(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        limit: Long,
+    ): Long? {
+        var total = 0L
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limit) return null
+            output.write(buffer, 0, read)
+        }
+        return total
+    }
+
     companion object {
         private const val TAG = "Toloo"
         private const val SAFETY_RELEASE_MS = 1500L
@@ -116,7 +200,10 @@ class TolooActivity : NativeActivity() {
         private const val NOTIFICATION_REQUEST = 1001
         private const val REQUEST_OPEN_FILE = 2001
         private const val REQUEST_SAVE_FILE = 2002
+        private const val REQUEST_OPEN_ATTACHMENT = 2003
+        private const val REQUEST_SAVE_ATTACHMENT = 2004
         private const val MAX_FILE_BYTES = 8 * 1024 * 1024
+        private const val MAX_ATTACHMENT_BYTES = 16L * 1024 * 1024
 
         @Volatile
         private var ready = false
@@ -207,12 +294,10 @@ class TolooActivity : NativeActivity() {
         }
 
         @JvmStatic
-        fun startRelayService(address: String) {
+        fun startRelayService(address: String, configJson: String) {
             val current = activity?.get() ?: return
             Handler(Looper.getMainLooper()).post {
-                val intent = Intent(current, RelayHostService::class.java)
-                    .putExtra("address", address)
-                current.startForegroundService(intent)
+                RelayServiceClient.start(current, address, configJson)
             }
         }
 
@@ -220,7 +305,7 @@ class TolooActivity : NativeActivity() {
         fun stopRelayService() {
             val current = activity?.get() ?: return
             Handler(Looper.getMainLooper()).post {
-                current.stopService(Intent(current, RelayHostService::class.java))
+                RelayServiceClient.stop(current)
             }
         }
 
@@ -247,6 +332,32 @@ class TolooActivity : NativeActivity() {
                     putExtra(Intent.EXTRA_TITLE, name)
                 }
                 current.startActivityForResult(intent, REQUEST_SAVE_FILE)
+            }
+        }
+
+        @JvmStatic
+        fun openAttachment() {
+            val current = activity?.get() ?: return
+            Handler(Looper.getMainLooper()).post {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                current.startActivityForResult(intent, REQUEST_OPEN_ATTACHMENT)
+            }
+        }
+
+        @JvmStatic
+        fun saveAttachment(name: String, path: String) {
+            val current = activity?.get() ?: return
+            Handler(Looper.getMainLooper()).post {
+                current.pendingSavePath = path
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, name)
+                }
+                current.startActivityForResult(intent, REQUEST_SAVE_ATTACHMENT)
             }
         }
 

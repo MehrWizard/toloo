@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Toloo Benchmarks — Protocol Performance</title>
-<meta name="description" content="Cross-platform microbenchmarks for the Toloo messaging protocol relay, measured against IRC, XMPP, Matrix, Signal and Nostr across Linux, Windows and macOS.">
+<meta name="description" content="Cross-platform microbenchmarks for the Toloo messaging protocol relay, measured against IRC, XMPP, Matrix, Signal, Nostr and OpenMLS across Linux, Windows and macOS.">
 <meta name="author" content="Toloo Protocol">
 <meta name="theme-color" content="#0b0809">
 <meta name="color-scheme" content="dark">
@@ -14,7 +14,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Toloo Benchmarks">
 <meta property="og:title" content="Toloo Benchmarks — Protocol Performance">
-<meta property="og:description" content="Cross-platform microbenchmarks for the Toloo messaging protocol relay, measured against IRC, XMPP, Matrix, Signal and Nostr.">
+<meta property="og:description" content="Cross-platform microbenchmarks for the Toloo messaging protocol relay, measured against IRC, XMPP, Matrix, Signal, Nostr and OpenMLS.">
 <meta property="og:url" content="https://mehrwizard.github.io/toloo-benchmarks/">
 <meta property="og:image" content="https://mehrwizard.github.io/toloo-benchmarks/og.png">
 <meta property="og:image:width" content="1200">
@@ -23,7 +23,7 @@
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Toloo Benchmarks — Protocol Performance">
-<meta name="twitter:description" content="Cross-platform microbenchmarks for the Toloo messaging protocol relay, measured against IRC, XMPP, Matrix, Signal and Nostr.">
+<meta name="twitter:description" content="Cross-platform microbenchmarks for the Toloo messaging protocol relay, measured against IRC, XMPP, Matrix, Signal, Nostr and OpenMLS.">
 <meta name="twitter:image" content="https://mehrwizard.github.io/toloo-benchmarks/og.png">
 <style>
   :root{
@@ -462,7 +462,7 @@
     <section class="hero" aria-labelledby="hero-title">
       <p class="meta-line"><span class="mono">commit %{COMMIT_SHORT}%</span><span class="meta-sep" aria-hidden="true">·</span><span class="mono">%{BUILD_DATE}%</span></p>
       <h1 id="hero-title">Protocol <span class="grad-word">performance.</span></h1>
-      <p class="lede">Toloo vs IRC, XMPP, Matrix, Signal and Nostr. Lower is better.</p>
+      <p class="lede">Toloo vs IRC, XMPP, Matrix, Signal, Nostr and OpenMLS. Lower is better.</p>
     </section>
 
     <!-- 01 / Latency -->
@@ -498,17 +498,17 @@
             </div>
             <div class="proto-row ref">
               <span class="proto-label">IRC</span>
-              <div class="proto-bar" role="img" aria-label="Canonical Encode, IRC: %{PROTO_CANONICAL_IRC_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Canonical Encode, IRC: %{PROTO_CANONICAL_IRC_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_CANONICAL_IRC_PCT}%;background:%{PROTO_CANONICAL_IRC_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_CANONICAL_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_CANONICAL_IRC_NS}% ns, %{PROTO_CANONICAL_IRC_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_CANONICAL_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_CANONICAL_IRC_LABEL}%</span>%{PROTO_CANONICAL_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_CANONICAL_IRC_NS}% ns · %{PROTO_CANONICAL_IRC_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_CANONICAL_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_CANONICAL_IRC_NS}% ns, %{PROTO_CANONICAL_IRC_LABEL}%"><span class="proto-inline-ns">%{PROTO_CANONICAL_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_CANONICAL_IRC_LABEL}%</span>%{PROTO_CANONICAL_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_CANONICAL_IRC_NS}% ns · %{PROTO_CANONICAL_IRC_LABEL}%</span></span>
             </div>
             <div class="proto-row ref">
               <span class="proto-label">XMPP</span>
-              <div class="proto-bar" role="img" aria-label="Canonical Encode, XMPP: %{PROTO_CANONICAL_XMPP_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Canonical Encode, XMPP: %{PROTO_CANONICAL_XMPP_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_CANONICAL_XMPP_PCT}%;background:%{PROTO_CANONICAL_XMPP_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_CANONICAL_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_CANONICAL_XMPP_NS}% ns, %{PROTO_CANONICAL_XMPP_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_CANONICAL_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_CANONICAL_XMPP_LABEL}%</span>%{PROTO_CANONICAL_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_CANONICAL_XMPP_NS}% ns · %{PROTO_CANONICAL_XMPP_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_CANONICAL_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_CANONICAL_XMPP_NS}% ns, %{PROTO_CANONICAL_XMPP_LABEL}%"><span class="proto-inline-ns">%{PROTO_CANONICAL_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_CANONICAL_XMPP_LABEL}%</span>%{PROTO_CANONICAL_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_CANONICAL_XMPP_NS}% ns · %{PROTO_CANONICAL_XMPP_LABEL}%</span></span>
             </div>
 %{PROTO_CANONICAL_MEASURED_ROWS}%
           </div>
@@ -528,21 +528,21 @@
             </div>
             <div class="proto-row ref">
               <span class="proto-label">IRC</span>
-              <div class="proto-bar" role="img" aria-label="Envelope Verify, IRC: %{PROTO_VERIFY_IRC_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Envelope Verify, IRC: %{PROTO_VERIFY_IRC_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_VERIFY_IRC_PCT}%;background:%{PROTO_VERIFY_IRC_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_VERIFY_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_VERIFY_IRC_NS}% ns, %{PROTO_VERIFY_IRC_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_VERIFY_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_VERIFY_IRC_LABEL}%</span>%{PROTO_VERIFY_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_VERIFY_IRC_NS}% ns · %{PROTO_VERIFY_IRC_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_VERIFY_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_VERIFY_IRC_NS}% ns, %{PROTO_VERIFY_IRC_LABEL}%"><span class="proto-inline-ns">%{PROTO_VERIFY_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_VERIFY_IRC_LABEL}%</span>%{PROTO_VERIFY_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_VERIFY_IRC_NS}% ns · %{PROTO_VERIFY_IRC_LABEL}%</span></span>
             </div>
             <div class="proto-row ref">
               <span class="proto-label">XMPP</span>
-              <div class="proto-bar" role="img" aria-label="Envelope Verify, XMPP: %{PROTO_VERIFY_XMPP_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Envelope Verify, XMPP: %{PROTO_VERIFY_XMPP_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_VERIFY_XMPP_PCT}%;background:%{PROTO_VERIFY_XMPP_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_VERIFY_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_VERIFY_XMPP_NS}% ns, %{PROTO_VERIFY_XMPP_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_VERIFY_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_VERIFY_XMPP_LABEL}%</span>%{PROTO_VERIFY_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_VERIFY_XMPP_NS}% ns · %{PROTO_VERIFY_XMPP_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_VERIFY_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_VERIFY_XMPP_NS}% ns, %{PROTO_VERIFY_XMPP_LABEL}%"><span class="proto-inline-ns">%{PROTO_VERIFY_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_VERIFY_XMPP_LABEL}%</span>%{PROTO_VERIFY_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_VERIFY_XMPP_NS}% ns · %{PROTO_VERIFY_XMPP_LABEL}%</span></span>
             </div>
 %{PROTO_VERIFY_MEASURED_ROWS}%
           </div>
-          <p class="proto-note">Signal has no per-message signatures.</p>
+          <p class="proto-note">IRC, XMPP, and Signal have no per-message signatures.</p>
         </article>
 
         <article class="bench-card" aria-labelledby="cat-parse">
@@ -559,17 +559,17 @@
             </div>
             <div class="proto-row ref">
               <span class="proto-label">IRC</span>
-              <div class="proto-bar" role="img" aria-label="Parse Envelope, IRC: %{PROTO_PARSE_IRC_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Parse Envelope, IRC: %{PROTO_PARSE_IRC_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_PARSE_IRC_PCT}%;background:%{PROTO_PARSE_IRC_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_PARSE_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_PARSE_IRC_NS}% ns, %{PROTO_PARSE_IRC_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_PARSE_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_PARSE_IRC_LABEL}%</span>%{PROTO_PARSE_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_PARSE_IRC_NS}% ns · %{PROTO_PARSE_IRC_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_PARSE_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_PARSE_IRC_NS}% ns, %{PROTO_PARSE_IRC_LABEL}%"><span class="proto-inline-ns">%{PROTO_PARSE_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_PARSE_IRC_LABEL}%</span>%{PROTO_PARSE_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_PARSE_IRC_NS}% ns · %{PROTO_PARSE_IRC_LABEL}%</span></span>
             </div>
             <div class="proto-row ref">
               <span class="proto-label">XMPP</span>
-              <div class="proto-bar" role="img" aria-label="Parse Envelope, XMPP: %{PROTO_PARSE_XMPP_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Parse Envelope, XMPP: %{PROTO_PARSE_XMPP_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_PARSE_XMPP_PCT}%;background:%{PROTO_PARSE_XMPP_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_PARSE_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_PARSE_XMPP_NS}% ns, %{PROTO_PARSE_XMPP_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_PARSE_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_PARSE_XMPP_LABEL}%</span>%{PROTO_PARSE_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_PARSE_XMPP_NS}% ns · %{PROTO_PARSE_XMPP_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_PARSE_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_PARSE_XMPP_NS}% ns, %{PROTO_PARSE_XMPP_LABEL}%"><span class="proto-inline-ns">%{PROTO_PARSE_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_PARSE_XMPP_LABEL}%</span>%{PROTO_PARSE_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_PARSE_XMPP_NS}% ns · %{PROTO_PARSE_XMPP_LABEL}%</span></span>
             </div>
 %{PROTO_PARSE_MEASURED_ROWS}%
           </div>
@@ -589,17 +589,17 @@
             </div>
             <div class="proto-row ref">
               <span class="proto-label">IRC</span>
-              <div class="proto-bar" role="img" aria-label="Event Build, IRC: %{PROTO_BUILD_IRC_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Event Build, IRC: %{PROTO_BUILD_IRC_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_BUILD_IRC_PCT}%;background:%{PROTO_BUILD_IRC_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_BUILD_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_BUILD_IRC_NS}% ns, %{PROTO_BUILD_IRC_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_BUILD_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_BUILD_IRC_LABEL}%</span>%{PROTO_BUILD_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_BUILD_IRC_NS}% ns · %{PROTO_BUILD_IRC_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_BUILD_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_BUILD_IRC_NS}% ns, %{PROTO_BUILD_IRC_LABEL}%"><span class="proto-inline-ns">%{PROTO_BUILD_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_BUILD_IRC_LABEL}%</span>%{PROTO_BUILD_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_BUILD_IRC_NS}% ns · %{PROTO_BUILD_IRC_LABEL}%</span></span>
             </div>
             <div class="proto-row ref">
               <span class="proto-label">XMPP</span>
-              <div class="proto-bar" role="img" aria-label="Event Build, XMPP: %{PROTO_BUILD_XMPP_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Event Build, XMPP: %{PROTO_BUILD_XMPP_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_BUILD_XMPP_PCT}%;background:%{PROTO_BUILD_XMPP_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_BUILD_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_BUILD_XMPP_NS}% ns, %{PROTO_BUILD_XMPP_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_BUILD_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_BUILD_XMPP_LABEL}%</span>%{PROTO_BUILD_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_BUILD_XMPP_NS}% ns · %{PROTO_BUILD_XMPP_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_BUILD_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_BUILD_XMPP_NS}% ns, %{PROTO_BUILD_XMPP_LABEL}%"><span class="proto-inline-ns">%{PROTO_BUILD_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_BUILD_XMPP_LABEL}%</span>%{PROTO_BUILD_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_BUILD_XMPP_NS}% ns · %{PROTO_BUILD_XMPP_LABEL}%</span></span>
             </div>
 %{PROTO_BUILD_MEASURED_ROWS}%
           </div>
@@ -620,17 +620,17 @@
             </div>
             <div class="proto-row ref">
               <span class="proto-label">IRC</span>
-              <div class="proto-bar" role="img" aria-label="Pool Query 1k, IRC: %{PROTO_POOL_IRC_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Pool Query 1k, IRC: %{PROTO_POOL_IRC_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_POOL_IRC_PCT}%;background:%{PROTO_POOL_IRC_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_POOL_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_POOL_IRC_NS}% ns, %{PROTO_POOL_IRC_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_POOL_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_POOL_IRC_LABEL}%</span>%{PROTO_POOL_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_POOL_IRC_NS}% ns · %{PROTO_POOL_IRC_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_POOL_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_POOL_IRC_NS}% ns, %{PROTO_POOL_IRC_LABEL}%"><span class="proto-inline-ns">%{PROTO_POOL_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_POOL_IRC_LABEL}%</span>%{PROTO_POOL_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_POOL_IRC_NS}% ns · %{PROTO_POOL_IRC_LABEL}%</span></span>
             </div>
             <div class="proto-row ref">
               <span class="proto-label">XMPP</span>
-              <div class="proto-bar" role="img" aria-label="Pool Query 1k, XMPP: %{PROTO_POOL_XMPP_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Pool Query 1k, XMPP: %{PROTO_POOL_XMPP_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_POOL_XMPP_PCT}%;background:%{PROTO_POOL_XMPP_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_POOL_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_POOL_XMPP_NS}% ns, %{PROTO_POOL_XMPP_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_POOL_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_POOL_XMPP_LABEL}%</span>%{PROTO_POOL_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_POOL_XMPP_NS}% ns · %{PROTO_POOL_XMPP_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_POOL_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_POOL_XMPP_NS}% ns, %{PROTO_POOL_XMPP_LABEL}%"><span class="proto-inline-ns">%{PROTO_POOL_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_POOL_XMPP_LABEL}%</span>%{PROTO_POOL_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_POOL_XMPP_NS}% ns · %{PROTO_POOL_XMPP_LABEL}%</span></span>
             </div>
 %{PROTO_POOL_MEASURED_ROWS}%
           </div>
@@ -650,23 +650,24 @@
             </div>
             <div class="proto-row ref">
               <span class="proto-label">IRC</span>
-              <div class="proto-bar" role="img" aria-label="Crypto ed25519 verify, IRC: %{PROTO_CRYPTO_IRC_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Crypto ed25519 verify, IRC: %{PROTO_CRYPTO_IRC_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_CRYPTO_IRC_PCT}%;background:%{PROTO_CRYPTO_IRC_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_CRYPTO_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_CRYPTO_IRC_NS}% ns, %{PROTO_CRYPTO_IRC_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_CRYPTO_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_CRYPTO_IRC_LABEL}%</span>%{PROTO_CRYPTO_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_CRYPTO_IRC_NS}% ns · %{PROTO_CRYPTO_IRC_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_CRYPTO_IRC_PARITY_CLASS}%" tabindex="0" aria-label="IRC: %{PROTO_CRYPTO_IRC_NS}% ns, %{PROTO_CRYPTO_IRC_LABEL}%"><span class="proto-inline-ns">%{PROTO_CRYPTO_IRC_NS}% ns</span> <span class="proto-sub">%{PROTO_CRYPTO_IRC_LABEL}%</span>%{PROTO_CRYPTO_IRC_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_CRYPTO_IRC_NS}% ns · %{PROTO_CRYPTO_IRC_LABEL}%</span></span>
             </div>
             <div class="proto-row ref">
               <span class="proto-label">XMPP</span>
-              <div class="proto-bar" role="img" aria-label="Crypto ed25519 verify, XMPP: %{PROTO_CRYPTO_XMPP_NS}% ns, estimate">
+              <div class="proto-bar" role="img" aria-label="Crypto ed25519 verify, XMPP: %{PROTO_CRYPTO_XMPP_NS}% ns">
                 <div class="proto-fill" style="width:%{PROTO_CRYPTO_XMPP_PCT}%;background:%{PROTO_CRYPTO_XMPP_COLOR}%"></div>
               </div>
-              <span class="proto-val%{PROTO_CRYPTO_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_CRYPTO_XMPP_NS}% ns, %{PROTO_CRYPTO_XMPP_LABEL}%, reference estimate"><span class="proto-inline-ns">%{PROTO_CRYPTO_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_CRYPTO_XMPP_LABEL}%</span>%{PROTO_CRYPTO_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_CRYPTO_XMPP_NS}% ns · %{PROTO_CRYPTO_XMPP_LABEL}%</span></span>
+              <span class="proto-val%{PROTO_CRYPTO_XMPP_PARITY_CLASS}%" tabindex="0" aria-label="XMPP: %{PROTO_CRYPTO_XMPP_NS}% ns, %{PROTO_CRYPTO_XMPP_LABEL}%"><span class="proto-inline-ns">%{PROTO_CRYPTO_XMPP_NS}% ns</span> <span class="proto-sub">%{PROTO_CRYPTO_XMPP_LABEL}%</span>%{PROTO_CRYPTO_XMPP_TAG}%<span class="proto-tooltip" aria-hidden="true">%{PROTO_CRYPTO_XMPP_NS}% ns · %{PROTO_CRYPTO_XMPP_LABEL}%</span></span>
             </div>
 %{PROTO_CRYPTO_MEASURED_ROWS}%
           </div>
-          <p class="proto-note">Nostr uses Schnorr (secp256k1); Signal is not ed25519.</p>
+          <p class="proto-note">IRC and XMPP have no per-message crypto; Nostr uses Schnorr (secp256k1); Signal is not ed25519.</p>
         </article>
 %{PRIVATE_CARD}%
+%{MLS_CARD}%
       </div>
     </section>
 

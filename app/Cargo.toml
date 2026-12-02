@@ -1,6 +1,6 @@
 [package]
 name = "toloo-app"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2021"
 description = "Toloo application — Slint UI over the native Rust engine"
 publish = false
@@ -23,6 +23,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "time", "sync"] }
+fs2 = "0.4"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = "3"

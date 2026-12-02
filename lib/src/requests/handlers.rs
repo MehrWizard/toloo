@@ -11,18 +11,24 @@
 /// | `node.peers`       | peer directory     | §10.8.2|
 /// | `node.rooms`       | node room list     | §10.8.3|
 /// | `system.fetch`     | fetch by ID        | §10.8.4|
-/// | `blob.fetch`       | binary blob data   | §10.8.5|
+/// | `blob.fetch`       | blob piece/list    | §10.8.5|
+/// | `blob.push`        | signed upload frame | §10.8.5.2|
 /// | `room.summary`     | lightweight status | §10.8.6|
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 
-use crate::envelope::{
-    depth, envelope_to_json_bytes, innermost, make_envelope, parse_envelope_ref, verify_chain,
-    verify_chains_batch, wrap_commit,
+use crate::blob::{
+    decode_blob_push_frame, encode_piece_frame, normalize_hash_hex, parse_blob_push_content,
 };
+use crate::crypto::sha256;
+use crate::envelope::{
+    depth, envelope_to_json_bytes, innermost, make_envelope, parse_envelope_bytes,
+    parse_envelope_ref, verify_chain, verify_chains_batch, wrap_commit,
+};
+use crate::hex;
 use crate::ids::{datum_id, eid};
 use crate::pool::{ruleset_from_pool, Pool};
 use crate::pow::verify_pow;
@@ -199,24 +205,155 @@ fn handle_pool_exchange(
     config: &RelayConfig,
     requester: &str,
 ) -> Result<Vec<Vec<u8>>> {
-    let c = require_object(c, "pool.exchange")?;
-    let mut offered_ids: HashSet<String> = HashSet::new();
+    handle_pool_exchange_batch(
+        &[PoolExchangeRequest {
+            content: c,
+            requester,
+        }],
+        pool,
+        config,
+    )
+    .into_iter()
+    .next()
+    .expect("one pool.exchange request yields one response")
+}
 
-    // Process offer: collect full envelopes for batch verification, then store valid ones.
-    let mut offer_envelopes: Vec<Envelope> = Vec::new();
-    let mut datum_id_offers: Vec<String> = Vec::new();
+/// One pool.exchange request in a batch. Content is borrowed from the request
+/// envelope so merging offers does not clone the JSON payloads.
+pub(crate) struct PoolExchangeRequest<'a> {
+    pub content: Option<&'a Value>,
+    pub requester: &'a str,
+}
+
+struct PoolExchangeInput<'a> {
+    content: &'a serde_json::Map<String, Value>,
+    requester: &'a str,
+    offered_ids: HashSet<String>,
+}
+
+enum PoolExchangeState<'a> {
+    Ready(PoolExchangeInput<'a>),
+    Rejected(Vec<u8>),
+    Error(anyhow::Error),
+}
+
+/// Process pool.exchange requests together: verify every full offer across the
+/// whole batch at once, store each unique event once, then build each
+/// request's response against its own offered-ID set.
+pub(crate) fn handle_pool_exchange_batch(
+    requests: &[PoolExchangeRequest<'_>],
+    pool: &Pool,
+    config: &RelayConfig,
+) -> Vec<Result<Vec<Vec<u8>>>> {
+    let mut states = Vec::with_capacity(requests.len());
+    let mut offers: Vec<(usize, Envelope)> = Vec::new();
+
+    for (idx, request) in requests.iter().enumerate() {
+        let Some(c) = request.content.and_then(Value::as_object) else {
+            states.push(PoolExchangeState::Error(anyhow::anyhow!(
+                "pool.exchange requires content object"
+            )));
+            continue;
+        };
+        match parse_pool_exchange_offers(c) {
+            Ok((envelopes, datum_ids)) => {
+                offers.extend(envelopes.into_iter().map(|env| (idx, env)));
+                states.push(PoolExchangeState::Ready(PoolExchangeInput {
+                    content: c,
+                    requester: request.requester,
+                    offered_ids: datum_ids.into_iter().collect(),
+                }));
+            }
+            Err(response) => states.push(PoolExchangeState::Rejected(response)),
+        }
+    }
+
+    // Verify every offered chain as one batch, then group duplicate datum IDs
+    // so a peer submitting the same event in two requests stores it once.
+    let mut groups: Vec<(String, Envelope, Vec<usize>)> = Vec::new();
+    if !offers.is_empty() {
+        let refs: Vec<&Envelope> = offers.iter().map(|(_, env)| env).collect();
+        let verdicts = verify_chains_batch(&refs);
+        let mut group_by_id: HashMap<String, usize> = HashMap::new();
+        for ((idx, env), verdict) in offers.into_iter().zip(verdicts) {
+            if verdict.is_err() {
+                continue;
+            }
+            let id = datum_id(&env);
+            if let Some(group_idx) = group_by_id.get(&id).copied() {
+                groups[group_idx].2.push(idx);
+            } else {
+                group_by_id.insert(id.clone(), groups.len());
+                groups.push((id, env, vec![idx]));
+            }
+        }
+    }
+
+    for (original_id, env, request_indices) in groups {
+        let inner = innermost(&env);
+
+        // §13.3 — reject events from locally blocked nodes.
+        if pool.is_blocked(&inner.d.n).unwrap_or(false) {
+            continue;
+        }
+
+        // Route side-events to their dedicated stores.
+        match inner.d.t.as_str() {
+            "side.attestation" => {
+                let _ = pool.put_attestation(&env);
+                continue;
+            }
+            "room.flag" => {
+                let _ = pool.put_flag(&env);
+                // Also store in main pool for replication.
+            }
+            _ => {}
+        }
+
+        // Track the original datum_id (what these peers already have). If the
+        // relay auto-commits it (depth-1 → depth-2), the committed envelope has
+        // a different datum_id and must still be served back.
+        let stored_env = maybe_commit(env, pool, config);
+        if pool.put(&stored_env).is_ok() {
+            for idx in request_indices {
+                if let PoolExchangeState::Ready(input) = &mut states[idx] {
+                    input.offered_ids.insert(original_id.clone());
+                }
+            }
+        }
+    }
+
+    states
+        .into_iter()
+        .map(|state| match state {
+            PoolExchangeState::Ready(input) => {
+                pool_exchange_responses(input.content, pool, input.requester, &input.offered_ids)
+            }
+            PoolExchangeState::Rejected(response) => Ok(vec![response]),
+            PoolExchangeState::Error(error) => Err(error),
+        })
+        .collect()
+}
+
+/// Parse a request's offer array. An oversized array is a per-request error
+/// response; malformed individual entries are dropped, matching fail-closed
+/// behavior for unverifiable offers.
+fn parse_pool_exchange_offers(
+    c: &serde_json::Map<String, Value>,
+) -> std::result::Result<(Vec<Envelope>, Vec<String>), Vec<u8>> {
+    let mut offer_envelopes = Vec::new();
+    let mut datum_id_offers = Vec::new();
 
     if let Some(offer_arr) = c.get("offer").and_then(Value::as_array) {
         if offer_arr.len() > MAX_OFFERS {
-            return Ok(vec![error_bytes(
+            return Err(error_bytes(
                 "invalid_request",
                 &format!("offer array exceeds {MAX_OFFERS} entries"),
-            )]);
+            ));
         }
         for item in offer_arr {
             if let Some(obj) = item.as_object() {
                 if obj.contains_key("d") && obj.contains_key("p") {
-                    // Full envelope submission — parse and collect for batch verification.
                     if let Ok(env) = parse_envelope_ref(item) {
                         offer_envelopes.push(env);
                     }
@@ -227,54 +364,15 @@ fn handle_pool_exchange(
         }
     }
 
-    // Batch-verify every signature layer across all offered chains. Only the
-    // envelopes with an `Ok` verdict are stored — anything that could not be
-    // prepared or verified is dropped (fail closed).
-    if !offer_envelopes.is_empty() {
-        let refs: Vec<&Envelope> = offer_envelopes.iter().collect();
-        let verdicts = verify_chains_batch(&refs);
+    Ok((offer_envelopes, datum_id_offers))
+}
 
-        for (env, verdict) in offer_envelopes.into_iter().zip(verdicts) {
-            if verdict.is_err() {
-                continue;
-            }
-            let inner = innermost(&env);
-
-            // §13.3 — reject events from locally blocked nodes.
-            if pool.is_blocked(&inner.d.n).unwrap_or(false) {
-                continue;
-            }
-
-            // Route side-events to their dedicated stores.
-            match inner.d.t.as_str() {
-                "side.attestation" => {
-                    let _ = pool.put_attestation(&env);
-                    continue;
-                }
-                "room.flag" => {
-                    let _ = pool.put_flag(&env);
-                    // Also store in main pool for replication.
-                }
-                _ => {}
-            }
-
-            // Track the original datum_id (what this peer already has).
-            // If the relay auto-commits it (depth-1 → depth-2), the committed
-            // envelope has a DIFFERENT datum_id and must NOT be excluded from
-            // the response — so the peer receives the commit in this same
-            // pool.exchange roundtrip instead of waiting for the next sync.
-            let original_id = datum_id(&env);
-            let stored_env = maybe_commit(env, pool, config);
-            if pool.put(&stored_env).is_ok() {
-                offered_ids.insert(original_id);
-            }
-        }
-    }
-
-    // Add datum_id offers.
-    offered_ids.extend(datum_id_offers);
-
-    // Process want.
+fn pool_exchange_responses(
+    c: &serde_json::Map<String, Value>,
+    pool: &Pool,
+    requester: &str,
+    offered_ids: &HashSet<String>,
+) -> Result<Vec<Vec<u8>>> {
     let mut responses: Vec<Vec<u8>> = Vec::new();
     if let Some(want) = c.get("want").and_then(Value::as_object) {
         let rooms = string_array(want.get("rooms"));
@@ -420,41 +518,100 @@ fn handle_system_fetch(c: Option<&Value>, pool: &Pool) -> Result<Vec<Vec<u8>>> {
 
 async fn handle_blob_fetch(c: Option<&Value>, pool: Arc<Pool>) -> Result<Vec<Vec<u8>>> {
     let c = require_object(c, "blob.fetch")?;
-    let blob_id = require_string(c, "blob_id", "blob.fetch")?.to_owned();
-    let blob_id_for_task = blob_id.clone();
-    let piece_index = c.get("piece_index").and_then(Value::as_u64);
+    let hash = match normalize_hash_hex(require_string(c, "hash", "blob.fetch")?, "blob.fetch hash")
+    {
+        Ok(hash) => hash,
+        Err(e) => return Ok(vec![error_bytes("invalid_request", &e.to_string())]),
+    };
 
     // Blob storage is on disk; keep it off the single-threaded executor.
-    let (data, count) = tokio::task::spawn_blocking(move || -> Result<(Option<Vec<u8>>, u32)> {
-        match piece_index {
-            Some(idx) => Ok((pool.get_blob_piece(&blob_id_for_task, idx as u32)?, 0)),
-            None => Ok((None, pool.blob_piece_count(&blob_id_for_task)?)),
+    tokio::task::spawn_blocking(move || -> Result<Vec<Vec<u8>>> {
+        if let Some(data) = pool.get_blob_piece_by_hash(&hash)? {
+            return Ok(vec![encode_piece_frame(&hash, &data)?]);
         }
+        if let Some(manifest) = pool.get_blob_manifest(&hash)? {
+            let mut pieces = Vec::new();
+            for (index, piece_hash) in manifest.pieces.iter().enumerate() {
+                if pool.has_blob_piece(piece_hash)? {
+                    pieces.push(json!({
+                        "index": index,
+                        "hash": piece_hash,
+                        "size": manifest.piece_len(index)?,
+                    }));
+                }
+            }
+            if pieces.is_empty() {
+                return Ok(vec![error_bytes("not_found", "blob not found")]);
+            }
+            return Ok(vec![json!({ "hash": hash, "pieces": pieces })
+                .to_string()
+                .into_bytes()]);
+        }
+        Ok(vec![error_bytes("not_found", "blob not found")])
     })
     .await
-    .context("blob fetch task")??;
+    .context("blob fetch task")?
+}
 
-    match piece_index {
-        Some(idx) => match data {
-            Some(data) => {
-                let encoded = crate::base64url::encode(&data);
-                let json = format!(
-                    "{{\"blob_id\":\"{}\",\"piece_index\":{},\"data\":\"{}\"}}",
-                    blob_id, idx, encoded
-                );
-                Ok(vec![json.into_bytes()])
-            }
-            None => Ok(vec![error_bytes("not_found", "blob piece not found")]),
-        },
-        None => {
-            // Return piece count (metadata query).
-            if count == 0 {
-                Ok(vec![error_bytes("not_found", "blob not found")])
-            } else {
-                let json = format!("{{\"blob_id\":\"{}\",\"pieces\":{}}}", blob_id, count);
-                Ok(vec![json.into_bytes()])
-            }
-        }
+/// Handle one signed binary upload frame (`0x02 || meta || piece`).
+pub(crate) async fn handle_blob_push_frame(frame: Vec<u8>, pool: Arc<Pool>) -> Vec<u8> {
+    let (meta, frame_hash, data) = match decode_blob_push_frame(&frame) {
+        Ok(parsed) => parsed,
+        Err(e) => return error_bytes("invalid_blob_push", &e.to_string()),
+    };
+    let mut meta_bytes = meta.as_bytes().to_vec();
+    let envelope = match parse_envelope_bytes(&mut meta_bytes) {
+        Ok(envelope) => envelope,
+        Err(e) => return error_bytes("invalid_blob_push", &e.to_string()),
+    };
+    if let Err(e) = verify_chain(&envelope) {
+        return error_bytes("invalid_signature", &e.to_string());
+    }
+    let d = &innermost(&envelope).d;
+    if d.t != "blob.push" {
+        return error_bytes("invalid_blob_push", "expected blob.push envelope");
+    }
+    let (manifest, piece_index) = match parse_blob_push_content(d.c.as_ref()) {
+        Ok(parsed) => parsed,
+        Err(e) => return error_bytes("invalid_blob_push", &e.to_string()),
+    };
+    let piece_hash = manifest.pieces[piece_index as usize].to_ascii_lowercase();
+    let actual = hex::encode(sha256(data));
+    let frame_hex = hex::encode(frame_hash);
+    if actual != piece_hash || frame_hex != piece_hash {
+        return error_bytes("invalid_piece", "blob piece hash mismatch");
+    }
+    let expected_len = match manifest.piece_len(piece_index as usize) {
+        Ok(len) => len,
+        Err(e) => return error_bytes("invalid_blob_push", &e.to_string()),
+    };
+    if data.len() != expected_len {
+        return error_bytes("invalid_piece", "blob piece length mismatch");
+    }
+    if !pool.blob_storage_available() {
+        return error_bytes("storage_unavailable", "relay has no persistent blob store");
+    }
+
+    let stored_hash = piece_hash.clone();
+    let data = data.to_vec();
+    let store = tokio::task::spawn_blocking(move || -> Result<()> {
+        pool.put_blob_piece_by_hash(&stored_hash, &data)?;
+        pool.put_blob_manifest(&manifest)?;
+        Ok(())
+    })
+    .await
+    .context("blob push task");
+    match store {
+        Ok(Ok(())) => json!({
+            "ok": true,
+            "hash": piece_hash,
+            "piece_index": piece_index,
+            "size": expected_len,
+        })
+        .to_string()
+        .into_bytes(),
+        Ok(Err(e)) => error_bytes("blob_store_failed", &e.to_string()),
+        Err(e) => error_bytes("internal", &e.to_string()),
     }
 }
 
@@ -673,7 +830,9 @@ fn envelopes_json_bytes(entries: Vec<Arc<crate::pool::PoolEntry>>) -> Vec<Vec<u8
 }
 
 pub(crate) fn error_bytes(code: &str, message: &str) -> Vec<u8> {
-    format!("{{\"error\":\"{}\",\"message\":\"{}\"}}", code, message).into_bytes()
+    json!({ "error": code, "message": message })
+        .to_string()
+        .into_bytes()
 }
 
 fn require_object<'a>(
@@ -707,7 +866,10 @@ mod tests {
     use crate::fixtures::*;
     use std::sync::Arc;
 
-    use super::handle_request;
+    use super::{
+        handle_blob_fetch, handle_blob_push_frame, handle_pool_exchange_batch, handle_request,
+        PoolExchangeRequest,
+    };
 
     use crate::envelope::{innermost, make_envelope, wrap_commit};
     use crate::events::{make_node_meta, make_room_create, make_room_join, make_room_message};
@@ -716,6 +878,19 @@ mod tests {
     use crate::transport::server::RelayConfig;
     use crate::types::{LocalNode, LocalRoom};
     use serde_json::{json, Value};
+    fn tmp_pool(tag: &str) -> (std::path::PathBuf, Arc<Pool>) {
+        let base = std::env::temp_dir().join(format!(
+            "toloo-handler-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let pool = Arc::new(Pool::open_default(base.to_str().unwrap()).expect("pool"));
+        (base, pool)
+    }
+
     fn mk_config(node: LocalNode, pool: Arc<Pool>) -> RelayConfig {
         RelayConfig {
             node,
@@ -902,6 +1077,97 @@ mod tests {
         let id = datum_id(&commit);
         let stored = pool.get(&id).unwrap();
         assert!(stored.is_some(), "submitted envelope should be in pool");
+    }
+
+    #[test]
+    fn pool_exchange_batch_merges_offers_before_wants() {
+        let pool = Arc::new(Pool::memory().unwrap());
+        let relay = mk_node();
+        let config = mk_config(relay, Arc::clone(&pool));
+        let room = mk_room();
+        let alice = mk_node();
+        let bob = mk_node();
+
+        let alice_event =
+            make_room_message(&alice, &room.sig.pub_key, 1, "from alice", vec![]).unwrap();
+        let bob_event = make_room_message(&bob, &room.sig.pub_key, 1, "from bob", vec![]).unwrap();
+        let alice_commit = wrap_commit(alice_event.clone(), &room, alice_event.d.ts + 1).unwrap();
+        let bob_commit = wrap_commit(bob_event.clone(), &room, bob_event.d.ts + 1).unwrap();
+        let alice_id = datum_id(&alice_commit);
+        let bob_id = datum_id(&bob_commit);
+
+        let requester_a = mk_node();
+        let requester_b = mk_node();
+        let request_a = make_request(
+            &requester_a,
+            "pool.exchange",
+            json!({
+                "offer": [serde_json::to_value(&alice_commit).unwrap()],
+                "want": {
+                    "rooms": [room.sig.pub_key],
+                    "types": [],
+                    "after": 0,
+                    "limit": 50
+                }
+            }),
+        );
+        let request_b = make_request(
+            &requester_b,
+            "pool.exchange",
+            json!({
+                "offer": [serde_json::to_value(&bob_commit).unwrap()],
+                "want": {
+                    "rooms": [room.sig.pub_key],
+                    "types": [],
+                    "after": 0,
+                    "limit": 50
+                }
+            }),
+        );
+
+        let d_a = &innermost(&request_a).d;
+        let d_b = &innermost(&request_b).d;
+        let inputs = [
+            PoolExchangeRequest {
+                content: d_a.c.as_ref(),
+                requester: &d_a.n,
+            },
+            PoolExchangeRequest {
+                content: d_b.c.as_ref(),
+                requester: &d_b.n,
+            },
+        ];
+        let mut results = handle_pool_exchange_batch(&inputs, &pool, &config).into_iter();
+        let response_a = results.next().unwrap().expect("request A response");
+        let response_b = results.next().unwrap().expect("request B response");
+
+        let ids_a: Vec<String> = response_a
+            .iter()
+            .filter_map(|bytes| parse_envelope_response(bytes).ok())
+            .map(|env| datum_id(&env))
+            .collect();
+        let ids_b: Vec<String> = response_b
+            .iter()
+            .filter_map(|bytes| parse_envelope_response(bytes).ok())
+            .map(|env| datum_id(&env))
+            .collect();
+
+        assert!(
+            ids_a.contains(&bob_id),
+            "A must receive B's offer stored earlier in the merged batch"
+        );
+        assert!(
+            !ids_a.contains(&alice_id),
+            "A must not receive the event it offered"
+        );
+        assert!(
+            ids_b.contains(&alice_id),
+            "B must receive A's offer stored earlier in the merged batch"
+        );
+        assert!(
+            !ids_b.contains(&bob_id),
+            "B must not receive the event it offered"
+        );
     }
 
     #[tokio::test]
@@ -1491,5 +1757,70 @@ mod tests {
             !depth3,
             "committed events must not be re-committed to depth-3"
         );
+    }
+
+    #[tokio::test]
+    async fn blob_push_and_fetch_round_trip() {
+        let (base, pool) = tmp_pool("blob");
+        let node = mk_node();
+        let data = b"the quick brown fox jumps over the lazy dog";
+        let (manifest, pieces) = crate::blob::split_blob(data, 8).unwrap();
+
+        for (index, piece) in pieces.iter().enumerate() {
+            let envelope = crate::blob::make_blob_push(&node, &manifest, index as u32).unwrap();
+            let envelope_json = crate::envelope::envelope_to_json_string(&envelope);
+            let frame =
+                crate::blob::encode_blob_push_frame(&envelope_json, &manifest.pieces[index], piece)
+                    .unwrap();
+            let ack = parse_response(&handle_blob_push_frame(frame, Arc::clone(&pool)).await);
+            assert_eq!(ack["ok"], json!(true));
+            assert_eq!(ack["piece_index"], json!(index));
+        }
+
+        let list_request = json!({ "hash": manifest.hash });
+        let responses = handle_blob_fetch(Some(&list_request), Arc::clone(&pool))
+            .await
+            .unwrap();
+        assert_eq!(responses.len(), 1);
+        let list = parse_response(&responses[0]);
+        assert_eq!(
+            list["pieces"].as_array().expect("piece list").len(),
+            pieces.len()
+        );
+
+        let mut fetched = Vec::new();
+        for piece_hash in &manifest.pieces {
+            let request = json!({ "hash": piece_hash });
+            let responses = handle_blob_fetch(Some(&request), Arc::clone(&pool))
+                .await
+                .unwrap();
+            assert_eq!(responses.len(), 1);
+            let (hash, piece) = crate::blob::decode_piece_frame(&responses[0]).unwrap();
+            assert_eq!(crate::hex::encode(hash), piece_hash.as_str());
+            fetched.push(piece.to_vec());
+        }
+        assert_eq!(
+            crate::blob::assemble_blob(&manifest, &fetched).unwrap(),
+            data.as_slice()
+        );
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[tokio::test]
+    async fn blob_push_rejects_tampered_piece() {
+        let (base, pool) = tmp_pool("blob-tamper");
+        let node = mk_node();
+        let (manifest, mut pieces) = crate::blob::split_blob(b"abcdefghij", 4).unwrap();
+        pieces[0][0] ^= 1;
+        let envelope = crate::blob::make_blob_push(&node, &manifest, 0).unwrap();
+        let envelope_json = crate::envelope::envelope_to_json_string(&envelope);
+        let frame =
+            crate::blob::encode_blob_push_frame(&envelope_json, &manifest.pieces[0], &pieces[0])
+                .unwrap();
+        let ack = parse_response(&handle_blob_push_frame(frame, pool).await);
+        assert_eq!(ack["error"], "invalid_piece");
+
+        std::fs::remove_dir_all(&base).ok();
     }
 }

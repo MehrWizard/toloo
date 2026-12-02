@@ -94,6 +94,17 @@ jobs:
           BINSTALL_VERSION: "1.17.5"
       - name: Install cargo-ndk
         run: cargo binstall --no-confirm cargo-ndk@4.1.2 || cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Set Android version
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Release tag must be vMAJOR.MINOR.PATCH (got $GITHUB_REF_NAME)" >&2
+            exit 1
+          fi
+          code=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[3]}))
+          echo "TOLOO_ANDROID_VERSION_NAME=$version" >> "$GITHUB_ENV"
+          echo "TOLOO_ANDROID_VERSION_CODE=$code" >> "$GITHUB_ENV"
       - name: Decode release signing keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -109,23 +120,71 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEYSTORE_ALIAS: toloo
         run: gradle -p app/android --no-daemon assembleRelease
-      - name: Package APKs
+      - name: Build signed AAB
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/android/toloo-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_ALIAS: toloo
+          TOLOO_ANDROID_NO_SPLITS: "1"
+        run: gradle -p app/android --no-daemon bundleRelease
+      - name: Package Android artifacts
         run: |
           version="${GITHUB_REF_NAME#v}"
           mkdir -p dist/android
           apkdir=app/android/app/build/outputs/apk/release
+          bundledir=app/android/app/build/outputs/bundle/release
           cp "$apkdir/app-arm64-v8a-release.apk" \
             "dist/android/toloo-app-${version}-android-arm64-v8a.apk"
           cp "$apkdir/app-armeabi-v7a-release.apk" \
             "dist/android/toloo-app-${version}-android-armeabi-v7a.apk"
           cp "$apkdir/app-universal-release.apk" \
             "dist/android/toloo-app-${version}-android-universal.apk"
+          cp "$bundledir/app-release.aab" \
+            "dist/android/toloo-app-${version}-android.aab"
           ls -lh dist/android
       - uses: actions/upload-artifact@v4
         with:
           name: toloo-app-android
-          path: dist/android/*.apk
+          path: |
+            dist/android/*.apk
+            dist/android/*.aab
           if-no-files-found: error
+
+  publish-play:
+    name: Publish Android App Bundle
+    needs: [build-android]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: play-publish
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: toloo-app-android
+          path: artifacts/
+      - name: Check Google Play credentials
+        id: play
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "PLAY_SERVICE_ACCOUNT_JSON is not configured; skipping Play upload."
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/play-service-account.json"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      # Internal track by default; promotions to production stay manual.
+      - name: Upload AAB to Google Play (internal track)
+        if: steps.play.outputs.enabled == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJson: ${{ runner.temp }}/play-service-account.json
+          packageName: com.irandawn.toloo
+          releaseFiles: artifacts/**/*.aab
+          releaseName: ${{ github.ref_name }}
+          tracks: internal
+          status: completed
 
   build-cli:
     name: Build (${{ matrix.artifact }})

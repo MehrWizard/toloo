@@ -462,12 +462,11 @@ datum_id_depth2 = [REF]
 
 ## E.7. Private Message Encryption
 
-> **Legacy v1 vector.** v2 private messages are static-static X25519 with a
-> random per-message salt (§3.5.3). This vector remains valid for v1 decrypt
-> compatibility; a deterministic v2 vector will be added with the versioned
-> spec once fixed pair/salt inputs are published.
+> **v1 is legacy.** Sections E.7.1–E.7.2 cover the ephemeral-key v1 format for
+> decrypt compatibility. Sections E.7.3–E.7.4 are the current v2 static-static
+> format (§3.5.3) and MUST be used for new messages.
 
-### E.7.1. Alice Sends Private Message to Bob
+### E.7.1. (Legacy v1) Alice Sends Private Message to Bob
 
 **Inputs**:
 - Alice's signing seed: from §E.2.1
@@ -549,7 +548,7 @@ ciphertext_b64: [REF]
 }
 ```
 
-### E.7.2. Bob Decrypts
+### E.7.2. (Legacy v1) Bob Decrypts
 
 Bob receives the envelope from §E.7.1 and decrypts:
 
@@ -562,6 +561,118 @@ Bob receives the envelope from §E.7.1 and decrypts:
 
 Implementations MUST verify that decrypted output matches the original
 plaintext from §E.7.1.
+
+### E.7.3. (v2) Alice Sends Private Message to Bob
+
+This is the current static-static format (§3.5.3). The per-message salt is
+fixed here only to make the vector deterministic; production implementations
+MUST generate a fresh 32-byte random salt for every message.
+
+**Inputs**:
+- Alice's Ed25519 signing seed: from §E.2.1
+- Alice's X25519 private key: from §E.2.1
+  (`5a4b3c2d1e0f987654321abc4f6a183e5a4b3c2d1e0f987654321abc4f6a183e`)
+- Alice `enc_pub_b64`: `NzwXEBdeOyZ0skEKLRKUoGkiqQ9kZsjxOG86fMCCmDg`
+- Bob `sig_pub_b64`: `Bpq6h3R92cH0byQATreeBeuPLg8sOt_d5gweLgC6yDg`
+- Bob `enc_pub_b64`: `_b3gndmIrFXSFMK3TMGSr4JyUI3e7ekhIuWRcHfuqUE`
+- Fixed per-message salt (test only):
+  `2222222222222222222222222222222222222222222222222222222222222222`
+- Plaintext content: `{"body":"Hello Bob (v2)"}`
+- Timestamp: `1710000600000`
+
+**Step 1**: X25519 and pair-key derivation:
+
+```
+shared = X25519(alice_enc_priv, bob_enc_pub)
+shared_hex: 8e7d0212571ca64e4ea96e8bfcd2f9dada3a677533c501590d3d8744463ac11f
+
+pair_key = HKDF-SHA256(
+  ikm = shared,
+  salt = "toloo-private-pair-v2" (UTF-8 bytes),
+  info = "pair" (UTF-8 bytes),
+  L = 32
+)
+pair_key_hex: e53dde28c60281e32e7493d8ef7af0f588e7941d14ca5111f5d50d34d42f26a2
+```
+
+**Step 2**: Per-message salt hash:
+
+```
+salt_hex: 2222222222222222222222222222222222222222222222222222222222222222
+salt_b64: IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI
+
+salt_hash = SHA-256(alice_enc_pub || bob_enc_pub || salt)
+salt_hash_hex: b3b5c38a1bb93b01c42b92ba23415f3761e6a8d0a2102e615ae0cfc563390df8
+```
+
+**Step 3**: Message key and nonce:
+
+```
+okm = HKDF-SHA256(
+  ikm = pair_key,
+  salt = salt_hash,
+  info = "toloo-private-v2" (UTF-8 bytes),
+  L = 44
+)
+okm_hex: 5667092739b27807360a8a40f60d864aa432509a6010853330f0ac3a9631abffda131b196d95b55a4071b5e7
+key = okm[0:32]
+key_hex: 5667092739b27807360a8a40f60d864aa432509a6010853330f0ac3a9631abff
+nonce = okm[32:44]
+nonce_hex: da131b196d95b55a4071b5e7
+```
+
+**Step 4**: Canonicalize plaintext:
+
+```
+canonical_plaintext = {"body":"Hello Bob (v2)"}
+plaintext_bytes_hex: 7b22626f6479223a2248656c6c6f20426f622028763229227d
+```
+
+**Step 5**: ChaCha20-Poly1305 encrypt:
+
+```
+ciphertext = ChaCha20-Poly1305(key, nonce, plaintext_bytes, aad="")
+ciphertext_hex: 1f7411e58b42b1c5d4fdc63b63303350afb0d96dfab42fc7672657a6129aa39fab3f25ed42bcd460a7
+ciphertext_b64: H3QR5YtCscXU_cY7YzAzUK-w2W36tC_HZyZXphKao5-rPyXtQrzUYKc
+```
+
+**Step 6**: Create and sign the envelope:
+
+```json
+{
+  "d": {
+    "n": "Ls0cjhNFCvbatx9LpzxP7gVEsHWFWupHMd4NaUCyfnE",
+    "v": "0.2",
+    "t": "private.message",
+    "ts": 1710000600000,
+    "to": "Bpq6h3R92cH0byQATreeBeuPLg8sOt_d5gweLgC6yDg",
+    "c": {
+      "v": 2,
+      "from": "NzwXEBdeOyZ0skEKLRKUoGkiqQ9kZsjxOG86fMCCmDg",
+      "salt": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+      "encrypted": "H3QR5YtCscXU_cY7YzAzUK-w2W36tC_HZyZXphKao5-rPyXtQrzUYKc"
+    }
+  },
+  "p": "1CExSAZcXabHK6qPhGwfugkS9mbUuhPCbbIxxfuEH5C-bHqoez2wpURFb6yilBu12Cn_WNQTr-mFPDRroFd8DA"
+}
+```
+
+### E.7.4. (v2) Bob Decrypts
+
+Bob receives the envelope from §E.7.3 and decrypts:
+
+1. Read `c.v == 2`, `c.from`, `c.salt`, and `c.encrypted`.
+2. `pair_key = X25519(bob_enc_priv, c.from)` followed by the same pair-key
+   HKDF as §E.7.3. Both directions produce
+   `e53dde28c60281e32e7493d8ef7af0f588e7941d14ca5111f5d50d34d42f26a2`.
+3. `salt_hash = SHA-256(c.from || bob_enc_pub || c.salt)` →
+   `b3b5c38a1bb93b01c42b92ba23415f3761e6a8d0a2102e615ae0cfc563390df8`.
+4. Derive `key_hex` and `nonce_hex` from HKDF as in §E.7.3.
+5. `plaintext = ChaCha20-Poly1305.decrypt(key, nonce, ciphertext, aad="")`
+6. Parse JSON: `{"body":"Hello Bob (v2)"}`
+
+Implementations MUST reject an authentication failure. A v1 `eph` payload
+is decrypt-only; new implementations MUST emit v2 payloads.
 
 ## E.9. Proof of Work
 
@@ -808,9 +919,11 @@ To verify a new implementation against these test vectors:
 
 5. **Identity computation** (§E.6): Compute eid and datum_id. Compare.
 
-6. **Private encryption** (§E.7): Encrypt with specified ephemeral key.
-   Verify decryption recovers original plaintext. Compare intermediate
-   values (shared secret, salt, key, nonce, ciphertext).
+6. **Private encryption** (§E.7): For v2, derive the pair key from the fixed
+   inputs, encrypt with the specified salt, and compare the salt hash,
+   key/nonce, ciphertext, and signed envelope. Verify Bob's decryption
+   recovers the original plaintext. The v1 vector is optional and tests
+   decrypt compatibility only.
 
 
 8. **PoW** (§E.9): Find winning nonce. Verify hash.

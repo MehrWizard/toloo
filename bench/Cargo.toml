@@ -1,6 +1,6 @@
 [package]
 name = "toloo-bench"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2021"
 publish = false
 description = "Benchmark-only harness: Toloo Criterion benches and cross-protocol comparisons. Not part of the relay."
@@ -15,11 +15,15 @@ toloo-lib = { path = "../lib" }
 # compile them.
 base64 = { version = "0.22", optional = true }
 ed25519-dalek = { version = "3", features = ["pkcs8"] }
+irc-proto = { version = "1.1", default-features = false, optional = true }
 libsignal-protocol-syft = { version = "=0.85.3-beta.5", optional = true }
+minidom = { version = "0.19", optional = true }
 nostr = { version = "0.45", features = ["nip44", "os-rng"], optional = true }
+openmls = { version = "0.9.2", optional = true }
 rand = { version = "0.9", optional = true }
 ruma-common = { version = "0.20", default-features = false, optional = true }
 ruma-signatures = { version = "0.22", optional = true }
+sew-mls-crypto = { version = "0.10", optional = true }
 tokio = { version = "1", features = ["rt", "macros"], optional = true }
 vodozemac = { version = "0.11", optional = true }
 
@@ -27,11 +31,15 @@ vodozemac = { version = "0.11", optional = true }
 default = []
 protocols = [
     "dep:base64",
+    "dep:irc-proto",
     "dep:libsignal-protocol-syft",
+    "dep:minidom",
     "dep:nostr",
+    "dep:openmls",
     "dep:rand",
     "dep:ruma-common",
     "dep:ruma-signatures",
+    "dep:sew-mls-crypto",
     "dep:tokio",
     "dep:vodozemac",
 ]

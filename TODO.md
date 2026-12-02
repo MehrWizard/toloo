@@ -41,10 +41,12 @@ git. Current remaining work, in priority order:
       active room/DMs every 12s, and both sync one background room per minute.
       Background refreshes update summaries without replacing the active chat.
       Cursors are in-memory, so a restart performs one tail resync.
-- [ ] Client UI: per-room LRU tail windows + batched foreground ingest.
-      Native rebuilds the visible 300-message window from room history on
-      every snapshot.
-- [ ] Client UI: virtualized message list (render visible rows only).
+- [x] Client UI: per-room LRU tail windows + batched foreground ingest.
+      Native caches room summaries and up to eight 300-message windows keyed
+      by pool shard versions; sync responses and locally authored commits use
+      `Pool::put_batch` instead of per-envelope writes.
+- [x] Client UI: virtualized message list. Slint `ListView` instantiates only
+      visible message rows while preserving autoscroll and message selection.
 
 ## Toloo app (2026-11-01)
 
@@ -59,33 +61,95 @@ git. Current remaining work, in priority order:
       `toloo-app-legacy` tag.
 - [x] Install and exercise release APKs on physical Android 8+ devices:
       IME, emoji keyboard, selection handles, Back navigation, and upgrades.
-- [ ] Finish Android device validation across API 26-class hardware: TLS and
-      renderer coverage, APK size/RSS, and long-session behavior.
-- [ ] Android release signing/AAB and store packaging, including a Play Store
-      auto-publish workflow using a service-account secret for tagged builds.
+- [x] Android emulator CI coverage: API 26 and API 35 x86_64 jobs cover
+      install/launch, screenshots/logcat, APK size, RSS samples at 2/10/30
+      seconds, and the relay-service process-death handoff. The workflow is
+      implemented; its first GitHub Actions run is still pending.
+- [ ] Physical Android device validation: API 26-class hardware is still
+      required for GPU-driver coverage, OEM background-process killing,
+      representative RSS/thermal/multi-hour behavior, and target-device
+      benchmarks.
+- [x] Android release signing/AAB and store packaging: tagged CI builds now
+      produce signed APKs plus a signed AAB, derive `versionName` from the
+      tag and `versionCode` from semver, and optionally upload the AAB to the
+      Play internal track via `PLAY_SERVICE_ACCOUNT_JSON`. Without the secret
+      the upload job skips and the AAB ships as a release asset. Android
+      packaging is CI-only by policy, so the first tagged run is the build
+      verification.
 - [x] Encrypted local vault: setup/unlock passphrase, plaintext config
       migration, and room keys encrypted with the identity.
 - [x] Native file open/save dialogs, desktop notifications, relay-host
       auto-start, and Android foreground-service lifecycle cleanup.
 - [x] Native moderation actions and UI: delete, flag, block/unblock, attest.
-- [ ] Native private messages/DM UI (the web client already has encrypted DMs).
-- [ ] Native blob upload/download UI.
-- [ ] Native background sync for non-active rooms and DMs.
-- [ ] Android background relay hosting after process death: the foreground
-      service is process-bound; auto-start restores hosting only when the app
-      reopens. A separate relay process/service would be required for true
-      continuity.
+- [x] Native private messages/DM UI: v2 encrypted messages with cached pair
+      keys, contact auto-discovery, depth-2 delivery acks, unread/read marks,
+      encrypted composer, sidebar rows, and a new-DM sheet.
+- [x] Blob transfer design and relay support: signed `0x02` upload frames
+      carry a `blob.push` envelope plus one piece; pieces are stored by hash
+      with a per-blob manifest; `blob.fetch` returns one piece for a piece
+      hash or a stored-piece list for a blob hash. WebSocket JSON responses
+      now use text frames. Covered by pool, handler, WebSocket, and HTTP
+      transport tests.
+- [x] Native room file attachments: desktop/Android file pickers, 16 MiB cap,
+      256 KiB split + `blob.push` uploads over WS/HTTP, committed `room.blob`
+      metadata plus a referencing message, attachment cards in chat, and
+      verified download with a native save dialog. Engine round-trip and a
+      caged desktop UI smoke test pass; the Android SAF picker/save path builds
+      only in CI and remains covered by the device-validation item.
+- [x] Native encrypted DM/private blob attachments: a random per-file key
+      encrypts each 256 KiB piece with ChaCha20-Poly1305, `private.blob`
+      metadata carries the manifest/key/plain size, DM threads render the same
+      attachment cards, and download verifies/decrypts/saves. Private metadata
+      now syncs alongside messages; the encrypted round-trip is engine-tested.
+- [x] Blob transfer polish: upload/download progress, cancellation, and
+      resumable piece fetching across relays. `toloo-lib` has a shared
+      `BlobTransferControl` wired through multi-relay upload and
+      per-piece download, so pieces already fetched from one relay are kept
+      when another relay supplies the remainder; cancellation is checked
+      between pieces. Native exposes a transfer snapshot plus cancel command
+      with a progress banner, and cancelled transfers abort without publishing
+      metadata. The browser client mirrors the same progress/cancel banner and
+      cross-relay fallback. Covered by relay-resume and cancellation transport
+      tests, engine tests, and the browser E2E.
+- [x] Native background sync for non-active rooms and DMs: one room is synced
+      incrementally per minute, and inactive DMs fetch private events once per
+      minute; the active room/DM keep their 10-second cadence.
+- [x] Android background relay hosting after process death: `RelayHostService`
+      runs in the `:relay` process and keeps an Android Keystore-encrypted
+      copy of the node/room config. The UI binds through a death recipient,
+      stops the service relay before opening the pool, and the service
+      acquires a cross-process `flock` and reopens the pool when the UI
+      process dies. App relaunch reclaims the pool and stops the service.
+      CI on API 26/35 kills the UI process, verifies the service survives and
+      completes a WebSocket handshake, then verifies relaunch stops it (the
+      workflow is implemented; first run pending). Service-process restart
+      relies on the encrypted store; hosting resumes
+      in-process after relaunch only when auto-start is enabled. Force-stop,
+      reboot, and OEM process killers remain physical-device coverage.
 - [ ] Validate native file dialogs and desktop notifications against a real
       Linux portal, macOS, and Windows.
-- [ ] iOS feasibility spike with the pinned Slint version.
+- [ ] iOS build/test support — deferred and excluded from builds/tests until
+      an Apple Developer Program membership exists. Requirements: paid
+      membership for Ad Hoc/TestFlight/App Store and real-device distribution;
+      a macOS/Xcode build path (GitHub-hosted macOS runners suffice); an iOS
+      app target plus validation of the pinned Slint 1.18.1 iOS backend; and a
+      signed IPA for real-device farms. Simulator builds need no paid account.
+      A free Apple ID is not viable: 3 devices, 3 apps per device, 10 App IDs,
+      profiles expiring after 7 days, and no Ad Hoc/TestFlight/App Store
+      distribution.
 - [x] Android API 24–25 alternative is explicitly out of scope for Slint;
       it would require native Android UI + FFI or another WebView shell.
 
 ## Networking
 
-- [ ] SOCKS5 client-side routing (hand-rolled CONNECT, no dependency) for
-      CLI and app clients behind censored networks
-- [ ] Batched fsync policy in the pool append path (crash-durability polish)
+- [x] SOCKS5 client-side routing: hand-rolled no-auth CONNECT in
+      `toloo-lib`, applied to WebSocket and HTTP(S) clients; CLI global
+      `--socks5` flag and a persisted native Settings field.
+- [x] Batched fsync policy in the pool append path: appends are flushed to the
+      OS per batch, `fdatasync` runs at most every second or after 4 MiB of
+      unsynced data (configurable via `PoolConfig` and relay flags), and
+      compaction/shutdown force a sync. Verified at the syscall level with an
+      `LD_PRELOAD` trace.
 
 ## Shared core & browser (2026-11-01)
 
@@ -120,24 +184,56 @@ git. Current remaining work, in priority order:
       setup/unlock and migration from plaintext IndexedDB records.
 - [x] Web client: notifications (Notification API, permission toggle, room
       and DM delivery) and moderation UI (flag, delete, block/unblock, attest).
-- [ ] Web client: offline/service-worker shell.
-- [ ] Web client: message reactions/edits UI.
-- [ ] Web client: blob upload/download UI.
-- [ ] Deployment CSP for `toloo-web` (`connect-src` scheme-paired).
-- [ ] Index uncommitted room events instead of scanning all shards in
-      `get_pending` (native performance; key-holder polling path).
-- [ ] Blob split/reassemble helpers in wasm (hashing, `makeRoomBlob`, and
-      `requestBlobFetch` exist; upload/download UI and split/reassemble remain;
-      blob design itself is postponed).
-- [ ] Benchmarks on real target devices (older phones) and a SIMD-vs-scalar
-      wasm comparison.
+- [x] Web client: offline/service-worker shell: production builds generate a
+      content-versioned `sw.js` that precaches the app HTML/JS/CSS/wasm/icons,
+      serves navigations network-first with a cached shell fallback, and uses
+      cache-first for immutable assets. Includes a web app manifest; verified
+      with a fully offline reload in Chromium.
+- [x] Web client: message reactions/edits UI: `room.react`/`room.edit` wasm
+      builders are wired through the client; the chat shows aggregated unique
+      emoji reactions with a quick picker, applies only the original author's
+      latest edit with an `edited` marker, updates sidebar previews, and
+      persists both across reloads. Verified end-to-end in Chromium.
+- [x] Web client: blob upload/download UI. Binary WebSocket and HTTP/CORS
+      transfer paths, file picker, room and encrypted DM metadata, attachment
+      cards, verified piece download, and browser save work end-to-end. The
+      browser E2E uploads/downloads a room file over mixed WS/HTTP relays and
+      an encrypted DM file. Progress/cancel banners and cross-relay piece
+      fallback match the native client.
+- [x] Deployment CSP for `toloo-web`: production builds inject a
+      scheme-paired CSP (`connect-src 'self' https: wss:` by default;
+      `TOLOO_WEB_CSP_INSECURE=1` builds for HTTP/LAN use `http: ws:`). Scripts
+      stay same-origin with `wasm-unsafe-eval`; Vite dev remains CSP-free.
+      Verified the wasm client, offline shell, and chat interactions under the
+      secure policy.
+- [x] Index uncommitted room events instead of scanning all shards in
+      `get_pending`: a per-room `(ts, id, slot)` index now serves
+      `get_pending`/`get_uncommitted`, is cleaned when an event is removed or
+      committed, and is rebuilt with the other secondary indexes. Covered by
+      ordering, type-filter, limit, batch-insert, and commit-replacement
+      tests.
+- [x] Blob split/reassemble helpers in wasm: `splitBlob` returns the manifest
+      plus base64url pieces, `assembleBlob` verifies and rejoins them, and
+      `makeBlobPush`/`encodeBlobPushFrame`/`decodeBlobPieceFrame`/
+      `requestBlobFetch(hash)` cover the transfer pieces. Covered by contract
+      and generated-package smoke tests.
+- [x] SIMD-vs-scalar wasm comparison: `wasm/bench-simd.mjs` builds isolated
+      scalar and `+simd128` packages and measures `envelopeInfo`/`verifyChain`
+      on 256 B–12 KiB envelopes. Nine interleaved rounds on the host put every
+      operation within ±2% (no meaningful end-to-end gain) while SIMD grew the
+      wasm binary by 6.2% (665 → 706 KiB). The shipped web package stays
+      scalar; the `simd` feature remains available for parser-heavy workloads.
+- [ ] Benchmarks on real target devices (older phones).
 
 ## Verification
 
 - [x] Transport unit tests (`web/src/lib/transport.test.ts`), web build
       in core CI.
-- [ ] Automated browser E2E tests (identity → relay → create/join → send →
-      commit) replacing ad-hoc local testing.
+- [x] Automated browser E2E tests: a dependency-free Chromium CDP harness
+      starts the real CLI relay and two isolated browser profiles, then covers
+      identity setup → relay configuration → room create/share → join → send →
+      key-holder commit → cross-client receipt. Runs in the core CI workflow
+      against an HTTP test build before the secure bundle is rebuilt.
 
 ## CI & Benchmarking (Complete)
 
@@ -167,8 +263,11 @@ git. Current remaining work, in priority order:
 - [x] Retire `toloo-js` instead of migrating it: the browser client moves to
       `toloo-wasm` (v2 native) + SolidJS. The retired client and old spec
       snapshot are archived out of tree.
-- [ ] Add a deterministic v2 private-message vector to
-      `specs/E-test-vectors.md`.
+- [x] Add a deterministic v2 private-message vector to
+      `specs/E-test-vectors.md`: fixed Alice/Bob keys and a fixed test-only
+      salt now cover pair-key derivation, salt hash, key/nonce, ciphertext,
+      signed envelope, and Bob's decrypt path. `toloo vectors` emits the same
+      values, with stability and tamper tests.
 - [x] Faster crypto backend: X25519, ChaCha20-Poly1305, and Ed25519 signing use
       `aws-lc-rs` (assembly + runtime CPU detection; already linked via rustls)
       with the dalek/RustCrypto fallback when TLS/aws-lc is disabled. Ed25519
@@ -176,8 +275,11 @@ git. Current remaining work, in priority order:
       Table-driven base64url, a canonical-string fast path, and in-place AEAD
       removed the remaining per-message overhead. Matching a ratchet per
       message would require a session layer.
-- [ ] Future cross-protocol coverage: measured IRC/XMPP serialization (no
-      per-message crypto), and MLS/OpenMLS as the room-commit analogue.
+- [x] Future cross-protocol coverage: measured IRC (`irc-proto`) and XMPP
+      (`minidom`) line/stanza build, serialize, and parse operations with no
+      per-message crypto, plus OpenMLS add-member commit/merge against Toloo
+      commit wrap/verify. The dashboard now drops `est` tags when IRC/XMPP
+      measurements exist and includes a Room Commit card.
 
 ## Codebase audit (2026-10-29)
 
@@ -241,8 +343,9 @@ security) before touching performance.
       amortized instead of running on every insert at capacity). Blob fetches
       run via `spawn_blocking`. Meta-file rewrites (`persist_meta`) remain
       synchronous — they are rare moderation operations.
-      Tradeoff: appends are written asynchronously, so a crash may lose the
-      most recent buffer (the log was already not fsync'd).
+      Durability: each append is flushed to the OS, but `fdatasync` is batched
+      (default at most once per second or per 4 MiB); compaction and shutdown
+      sync before returning. A crash can lose at most that recent window.
 - [x] **`build_membership` is cached** by the latest committed channel -2
       tc; returns `Arc<MembershipState>` and invalidates on new membership
       commits (tested).
@@ -289,13 +392,23 @@ security) before touching performance.
 - [x] `BatchProcessor` busy-spun with `yield_now` when idle; `submit`
       deep-cloned the envelope. Fixed with tokio mpsc + blocking `recv()`
       and ownership transfer (needed to make the P0 startup fix usable).
-- [ ] `process_pool_exchange_batch` does not actually merge offers
-      (batch.rs) — merge offer arrays across requests.
-- [ ] Client rebuilds the rustls config per connection and per HTTP request
-      (client.rs:236, 276); cache in a `LazyLock`.
-- [ ] WS `accept_async` uses tokio-tungstenite's default 64 MiB message cap
-      (server.rs:236); set an explicit, smaller cap for relays.
-- [ ] Evaluate `simd-json` upgrade (0.8 → current) for parser perf and fixes.
+- [x] `process_pool_exchange_batch` now merges offer arrays across requests:
+      all offered chains are signature-verified in one batch, duplicate datum
+      IDs are stored once, per-request offered-ID exclusions are preserved, and
+      wants are served after every merged offer is stored. Handler- and
+      batch-level tests cover cross-request offer visibility.
+- [x] Client caches the rustls configuration instead of rebuilding it per
+      connection and per HTTP request: standard and accept-any `ClientConfig`s
+      are process-wide `OnceLock`s, the accept-any `TlsConnector` is cached,
+      and its signature schemes are precomputed. Config identity is tested.
+- [x] Relay WebSocket accepts now use an explicit 1 MiB message/frame cap via
+      `accept_async_with_config`, shared with the existing HTTP body limit, in
+      place of tungstenite's 64 MiB default. The cap is unit-tested.
+- [x] Upgrade `simd-json` 0.8 → 0.19. Host parse throughput is effectively
+      flat (about 2.00 → 2.05 µs for the small envelope benchmark), but 0.19
+      adds runtime CPU detection, removes the broken scalar-fallback feature,
+      and builds with SIMD on both aarch64 and armv7 Android, so Android now
+      keeps the SIMD parser instead of forcing serde_json. All tests pass.
 
 ## Design decision: embedded relay TLS
 
@@ -311,6 +424,61 @@ Remaining decision: either wire a stable self-signed TLS endpoint into the
 embedded host (persisted key/cert, fingerprint advertised in endpoint
 descriptors) or keep TLS termination external and document that as the
 supported deployment model.
+
+## Tests not run yet
+
+These are intentionally skipped, with the reason and the condition that would
+unblock them.
+
+- **iOS build, simulator, and real-device tests** — excluded until an Apple
+  Developer Program membership exists; there is also no iOS app target yet.
+  A free Apple ID only signs 3 personal devices with 7-day profiles and cannot
+  produce Ad Hoc/TestFlight/App Store builds, so a device farm cannot install
+  the app.
+- **Physical Android GPU/renderer coverage** — the CI emulators use
+  SwiftShader; no API 26-class hardware is available to exercise vendor GPU
+  drivers.
+- **OEM background-process killing and real LMK behavior** — the CI test kills
+  one UI process and checks the service survives; OEM task killers, battery
+  savers, and low-memory kills need real devices.
+- **Service-process death/restart and device reboot** — CI kills only the UI
+  process; START_STICKY service-process restarts, force-stop, and reboot
+  recovery need real-device coverage.
+- **Representative RSS, thermal, battery, and multi-hour soak results** — CI
+  samples RSS for 30 seconds on shared emulator capacity, which is useful for
+  regressions but not for target-device numbers.
+- **Target-device benchmarks** — no representative older phone is available;
+  device clouds do not expose a controllable benchmark/ADB harness.
+- **Real IME, SAF picker, notification-channel, rotation, and upgrade UX on
+  OEM builds** — these require a human on a physical Android device.
+- **Linux portal, macOS, and Windows file dialogs/notifications** — hosted
+  runners are non-interactive desktops; the caged Linux UI session has no
+  xdg-desktop-portal backend.
+- **End-to-end TLS through the embedded app relay host** — the embedded host
+  is deliberately plaintext `ws`/`http` with TLS terminated externally; TLS
+  client behavior is covered by `toloo-lib` transport tests, not app CI.
+- **Device-cloud automation (TestingBot, etc.)** — not used. The trial
+  credentials were rejected, and Appium/live sessions cannot exercise
+  process-death continuity or reliable on-device benchmarks. These remain
+  optional manual supplements, not CI.
+- **`seed_ui_fixture` Rust test** — ignored because it needs
+  `TOLOO_SEED_DIR` and a caged niri session; it seeds a GUI fixture for
+  manual/screenshot testing rather than asserting protocol behavior.
+
+## Device testing strategy
+
+- Automated Android coverage runs on GitHub Actions emulators (x86_64 with
+  KVM, API 26 compatibility plus a current API). This covers install/launch,
+  screenshots/logs, APK size, RSS samples, and scripted process-death checks.
+- Emulators use SwiftShader and shared runner capacity, so GPU-driver behavior,
+  OEM/background process killing, representative RSS/thermal/long-session
+  behavior, and target-device benchmarks still require physical hardware or a
+  release validation pass.
+- External device clouds (TestingBot, BrowserStack, AWS Device Farm, etc.) are
+  optional manual supplements for spot-checking real devices. They are not part
+  of CI or benchmark numbers, and their credentials are never stored in the
+  repository. Manual/live sessions cannot replace scripted process-death or
+  on-device benchmark coverage.
 
 ## Notes
 

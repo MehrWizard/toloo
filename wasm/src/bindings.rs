@@ -270,6 +270,55 @@ pub fn make_room_blob(
     .map_err(js_err)
 }
 
+#[wasm_bindgen(js_name = splitBlob)]
+pub fn split_blob(data: &[u8], piece_size: u32) -> Result<String, JsError> {
+    contract::split_blob(data, piece_size).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = assembleBlob)]
+pub fn assemble_blob(manifest_json: &str, pieces_json: &str) -> Result<Vec<u8>, JsError> {
+    contract::assemble_blob(manifest_json, pieces_json).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = encryptBlob)]
+pub fn encrypt_blob(data: &[u8], piece_size: u32) -> Result<String, JsError> {
+    contract::encrypt_blob(data, piece_size).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = decryptBlob)]
+pub fn decrypt_blob(
+    manifest_json: &str,
+    encrypted: &[u8],
+    key_base64url: &str,
+    plain_size: f64,
+) -> Result<Vec<u8>, JsError> {
+    let plain_size = opt_u64(Some(plain_size))?.unwrap_or(0);
+    contract::decrypt_blob(manifest_json, encrypted, key_base64url, plain_size).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = makeBlobPush)]
+pub fn make_blob_push(
+    identity_json: &str,
+    manifest_json: &str,
+    piece_index: u32,
+) -> Result<String, JsError> {
+    contract::make_blob_push(identity_json, manifest_json, piece_index).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = encodeBlobPushFrame)]
+pub fn encode_blob_push_frame(
+    envelope_json: &str,
+    piece_hash: &str,
+    data: &[u8],
+) -> Result<Vec<u8>, JsError> {
+    contract::encode_blob_push_frame(envelope_json, piece_hash, data).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = decodeBlobPieceFrame)]
+pub fn decode_blob_piece_frame(frame: &[u8]) -> Result<String, JsError> {
+    contract::decode_blob_piece_frame(frame).map_err(js_err)
+}
+
 #[wasm_bindgen(js_name = makePrivateMessage)]
 pub fn make_private_message(
     identity_json: &str,
@@ -421,12 +470,8 @@ pub fn request_system_fetch(identity_json: &str, datum_ids_json: &str) -> Result
 }
 
 #[wasm_bindgen(js_name = requestBlobFetch)]
-pub fn request_blob_fetch(
-    identity_json: &str,
-    blob_id: &str,
-    piece_index: Option<f64>,
-) -> Result<String, JsError> {
-    contract::request_blob_fetch(identity_json, blob_id, opt_u64(piece_index)?).map_err(js_err)
+pub fn request_blob_fetch(identity_json: &str, hash: &str) -> Result<String, JsError> {
+    contract::request_blob_fetch(identity_json, hash).map_err(js_err)
 }
 
 #[wasm_bindgen(js_name = requestRoomSummary)]
@@ -590,6 +635,33 @@ impl PairKeyCache {
     ) -> Result<String, JsError> {
         self.inner
             .make_message(identity_json, to, to_enc_pub, body, blobs_json.as_deref())
+            .map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = makeBlob)]
+    pub fn make_blob(
+        &mut self,
+        identity_json: &str,
+        to: &str,
+        to_enc_pub: &str,
+        manifest_json: &str,
+        blob_key: &str,
+        plain_size: f64,
+        mime: Option<String>,
+        name: Option<String>,
+    ) -> Result<String, JsError> {
+        let plain_size = opt_u64(Some(plain_size))?.unwrap_or(0);
+        self.inner
+            .make_blob(
+                identity_json,
+                to,
+                to_enc_pub,
+                manifest_json,
+                blob_key,
+                plain_size,
+                mime.as_deref(),
+                name.as_deref(),
+            )
             .map_err(js_err)
     }
 

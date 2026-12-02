@@ -1,8 +1,8 @@
 //! WebAssembly bindings for the Toloo protocol core.
 //!
 //! Everything protocol-level lives in `toloo-core`, which is the same crate
-//! the native runtime uses. This crate only exposes a JSON-in/JSON-out
-//! contract to JavaScript plus a thin `wasm-bindgen` layer.
+//! the native runtime uses. This crate exposes a JSON contract plus byte-array
+//! blob helpers to JavaScript through a thin `wasm-bindgen` layer.
 
 pub mod contract;
 

@@ -11,6 +11,11 @@ use toloo_lib::avatar::AvatarSpec;
 
 mod engine;
 mod platform;
+mod pool_lock;
+mod relay_host;
+
+#[cfg(target_os = "android")]
+mod android_relay;
 
 slint::include_modules!();
 
@@ -176,6 +181,28 @@ pub extern "system" fn Java_com_irandawn_toloo_TolooActivity_nativeOnFileStatus(
 }
 
 #[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_irandawn_toloo_TolooActivity_nativeOnAttachment(
+    mut env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    path: jni::objects::JString,
+    name: jni::objects::JString,
+    mime: jni::objects::JString,
+) {
+    let path: String = env.get_string(&path).map(Into::into).unwrap_or_default();
+    let name: String = env.get_string(&name).map(Into::into).unwrap_or_default();
+    let mime: String = env.get_string(&mime).map(Into::into).unwrap_or_default();
+    platform::set_file_event(platform::FileEvent::Attachment(
+        platform::PickedAttachment {
+            path: PathBuf::from(path),
+            name,
+            mime,
+            temporary: true,
+        },
+    ));
+}
+
+#[cfg(target_os = "android")]
 static FRAME_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(target_os = "android")]
 static CONTENT_SNAPSHOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -338,6 +365,7 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
     ui.set_identity_enc_pub(snapshot.identity_enc_pub.into());
     set_status(ui, &snapshot.status);
     ui.set_network_label(snapshot.network_label.into());
+    ui.set_socks5(snapshot.socks5.into());
     let (room_avatar_path, room_avatar_palette) = avatar_for(&snapshot.active_room_id);
     ui.set_active_room(snapshot.active_room.into());
     ui.set_active_room_id(snapshot.active_room_id.into());
@@ -347,6 +375,13 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
     ui.set_room_avatar_palette(room_avatar_palette);
     ui.set_room_has_key(snapshot.room_has_key);
     ui.set_members_label(snapshot.members_label.into());
+    let (active_dm_avatar_path, active_dm_avatar_palette) = avatar_for(&snapshot.active_dm);
+    ui.set_active_dm(snapshot.active_dm.into());
+    ui.set_active_dm_name(snapshot.active_dm_name.into());
+    ui.set_active_dm_initial(snapshot.active_dm_initial.into());
+    ui.set_active_dm_key(snapshot.active_dm_key.into());
+    ui.set_active_dm_avatar_path(active_dm_avatar_path.into());
+    ui.set_active_dm_avatar_palette(active_dm_avatar_palette);
     if ui.get_sheet() == 6 && ui.get_selected_room_id().is_empty() {
         ui.set_selected_room_id(ui.get_active_room_id());
         ui.set_selected_room_name(ui.get_active_room());
@@ -413,6 +448,26 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
         .collect();
     ui.set_rooms(ModelRc::new(VecModel::from(rooms)));
 
+    let dm_rows: Vec<DmRow> = snapshot
+        .dm_rows
+        .into_iter()
+        .map(|dm| {
+            let (avatar_path, avatar_palette) = avatar_for(&dm.peer_id);
+            DmRow {
+                peer_id: dm.peer_id.into(),
+                display_name: dm.display_name.into(),
+                initial: dm.initial.into(),
+                avatar_path: avatar_path.into(),
+                avatar_palette,
+                preview: dm.preview.into(),
+                time_label: dm.time_label.into(),
+                unread: dm.unread,
+                selected: dm.selected,
+            }
+        })
+        .collect();
+    ui.set_dm_rows(ModelRc::new(VecModel::from(dm_rows)));
+
     let messages: Vec<MessageRow> = snapshot
         .messages
         .into_iter()
@@ -433,6 +488,10 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
                 day_label: message.day_label.into(),
                 new_day: message.new_day,
                 grouped: message.grouped,
+                attachment_hash: message.attachment_hash.into(),
+                attachment_name: message.attachment_name.into(),
+                attachment_mime: message.attachment_mime.into(),
+                attachment_size: message.attachment_size.into(),
             }
         })
         .collect();
@@ -509,6 +568,10 @@ fn run_ui(
         let _ = tx.send(engine::Command::AddRelay(url.to_string()));
     });
     let tx = command_tx.clone();
+    ui.on_set_socks5(move |value| {
+        let _ = tx.send(engine::Command::SetSocks5(value.to_string()));
+    });
+    let tx = command_tx.clone();
     ui.on_create_room(move |name| {
         let _ = tx.send(engine::Command::CreateRoom(name.to_string()));
     });
@@ -532,6 +595,59 @@ fn run_ui(
     ui.on_send_message(move |body| {
         let _ = tx.send(engine::Command::SendMessage(body.to_string()));
     });
+    let attach_tx = command_tx.clone();
+    let attach_weak = ui.as_weak();
+    ui.on_attach_file(move || {
+        let result = platform::pick_attachment();
+        match result {
+            Ok(Some(file)) => {
+                let _ = attach_tx.send(engine::Command::SendAttachment {
+                    name: file.name,
+                    mime: file.mime,
+                    path: file.path,
+                    temporary: file.temporary,
+                });
+            }
+            Ok(None) => {}
+            Err(error) => {
+                if let Some(ui) = attach_weak.upgrade() {
+                    set_status(&ui, &format!("Could not attach file: {error:#}"));
+                }
+            }
+        }
+    });
+    let download_tx = command_tx.clone();
+    ui.on_download_attachment(move |hash, name| {
+        let _ = download_tx.send(engine::Command::DownloadAttachment {
+            hash: hash.to_string(),
+            name: name.to_string(),
+        });
+    });
+    let tx = command_tx.clone();
+    ui.on_add_dm_contact(move |sig_pub, enc_pub, name| {
+        let _ = tx.send(engine::Command::AddDmContact {
+            sig_pub: sig_pub.to_string(),
+            enc_pub: enc_pub.to_string(),
+            name: name.to_string(),
+        });
+    });
+    let tx = command_tx.clone();
+    ui.on_select_dm(move |peer| {
+        let _ = tx.send(engine::Command::SelectDm(peer.to_string()));
+    });
+    let tx = command_tx.clone();
+    ui.on_clear_active_dm(move || {
+        let _ = tx.send(engine::Command::ClearActiveDm);
+    });
+    let tx = command_tx.clone();
+    ui.on_sync_dms(move || {
+        let _ = tx.send(engine::Command::SyncDms);
+    });
+    let tx = command_tx.clone();
+    ui.on_send_dm(move |body| {
+        let _ = tx.send(engine::Command::SendDm(body.to_string()));
+    });
+    ui.on_cancel_transfer(engine::cancel_transfer);
     let tx = command_tx.clone();
     ui.on_search_changed(move |query| {
         let _ = tx.send(engine::Command::SetSearch(query.to_string()));
@@ -736,22 +852,50 @@ fn run_ui(
     });
 
     let file_weak = ui.as_weak();
+    let file_tx = command_tx.clone();
     let _file_timer = Timer::default();
     _file_timer.start(
         TimerMode::Repeated,
         std::time::Duration::from_millis(200),
         move || {
-            let Some(event) = platform::take_file_event() else {
-                return;
-            };
             if let Some(ui) = file_weak.upgrade() {
-                match event {
-                    platform::FileEvent::Opened(text) => {
-                        ui.set_import_input(text.into());
+                let transfer = engine::transfer_snapshot();
+                ui.set_transfer_active(transfer.active);
+                ui.set_transfer_label(transfer.label.into());
+                ui.set_transfer_progress(if transfer.total > 0 {
+                    (transfer.done as f32 / transfer.total as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                });
+            }
+            if let Some(event) = platform::take_file_event() {
+                if let Some(ui) = file_weak.upgrade() {
+                    match event {
+                        platform::FileEvent::Opened(text) => {
+                            ui.set_import_input(text.into());
+                        }
+                        platform::FileEvent::Attachment(file) => {
+                            let _ = file_tx.send(engine::Command::SendAttachment {
+                                name: file.name,
+                                mime: file.mime,
+                                path: file.path,
+                                temporary: file.temporary,
+                            });
+                        }
+                        platform::FileEvent::Status(message) => {
+                            set_status(&ui, &message);
+                        }
                     }
-                    platform::FileEvent::Status(message) => {
-                        set_status(&ui, &message);
-                    }
+                }
+            }
+            if let Some((name, path)) = platform::take_pending_attachment_save() {
+                let message = match platform::save_attachment_path(&name, &path) {
+                    Ok(Some(path)) => format!("Saved to {path}"),
+                    Ok(None) => "Choose a destination for the attachment".to_owned(),
+                    Err(error) => format!("Could not save attachment: {error:#}"),
+                };
+                if let Some(ui) = file_weak.upgrade() {
+                    set_status(&ui, &message);
                 }
             }
         },

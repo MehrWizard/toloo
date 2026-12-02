@@ -15,6 +15,7 @@ use toloo_lib::events::{make_node_meta, make_room_create, make_room_join, make_r
 use toloo_lib::ids::eid;
 use toloo_lib::pool::{Pool, PoolConfig};
 use toloo_lib::requests::batch::BatchProcessor;
+use toloo_lib::transport::client::Socks5Proxy;
 use toloo_lib::transport::server::{run_relay, EndpointConfig, RelayConfig};
 use toloo_lib::types::{Envelope, Keypair, LocalNode, LocalRoom};
 use toloo_lib::vectors::VectorSet;
@@ -35,6 +36,9 @@ Quick start:
   toloo send ws://localhost:17701 <room_pub> \"Hello\" --identity identity.json"
 )]
 struct Cli {
+    /// Route client connections through a SOCKS5 proxy (host:port or socks5://host:port).
+    #[arg(long, global = true)]
+    socks5: Option<String>,
     #[command(subcommand)]
     command: Commands,
 }
@@ -173,6 +177,14 @@ enum Commands {
         /// Retention for private rooms (days). Default: 30
         #[arg(long, default_value = "30")]
         retention_private_days: u64,
+        /// Maximum time between durability syncs, in milliseconds.
+        /// 0 disables timed syncs. Default: 1000
+        #[arg(long, default_value = "1000")]
+        fsync_interval_ms: u64,
+        /// Sync after this many unsynced bytes. 0 disables size-triggered syncs.
+        /// Default: 4194304 (4 MiB)
+        #[arg(long, default_value = "4194304")]
+        fsync_batch_bytes: usize,
     },
 
     /// Print deterministic test vectors for Toloo v0.2 (spec §Appendix E).
@@ -184,6 +196,7 @@ enum Commands {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    let proxy = cli.socks5.as_deref().map(Socks5Proxy::parse).transpose()?;
     match cli.command {
         Commands::Keygen => cmd_keygen(),
         Commands::CreateRoom {
@@ -191,14 +204,14 @@ async fn main() -> Result<()> {
             identity,
             relay,
             room_out,
-        } => cmd_create_room(name, identity, relay, room_out).await,
+        } => cmd_create_room(name, identity, relay, room_out, proxy).await,
         Commands::Import { input } => cmd_import(input),
         Commands::Send {
             relay,
             room,
             body,
             identity,
-        } => cmd_send(relay, room, body, identity).await,
+        } => cmd_send(relay, room, body, identity, proxy).await,
         Commands::Sync {
             relay,
             room,
@@ -206,7 +219,7 @@ async fn main() -> Result<()> {
             identity,
             output,
             offer,
-        } => cmd_sync(relay, room, after, identity, output, offer).await,
+        } => cmd_sync(relay, room, after, identity, output, offer, proxy).await,
         Commands::Relay {
             host,
             port,
@@ -220,6 +233,8 @@ async fn main() -> Result<()> {
             retention_public_days,
             retention_personal_days,
             retention_private_days,
+            fsync_interval_ms,
+            fsync_batch_bytes,
         } => {
             cmd_relay(
                 host,
@@ -234,6 +249,8 @@ async fn main() -> Result<()> {
                 retention_public_days,
                 retention_personal_days,
                 retention_private_days,
+                fsync_interval_ms,
+                fsync_batch_bytes,
             )
             .await
         }
@@ -267,6 +284,7 @@ async fn cmd_create_room(
     identity: Option<PathBuf>,
     relay: Option<String>,
     room_out: Option<PathBuf>,
+    proxy: Option<Socks5Proxy>,
 ) -> Result<()> {
     let node = load_node_identity(identity)?;
 
@@ -306,7 +324,7 @@ async fn cmd_create_room(
     if let Some(relay_url) = &relay {
         let committed_json = serde_json::to_string(&committed)?;
         eprintln!("[toloo] submitting room.create to {relay_url}");
-        ws_pool_exchange(relay_url, &node, vec![committed_json], vec![], 0)
+        ws_pool_exchange(relay_url, &node, vec![committed_json], vec![], 0, proxy)
             .await
             .with_context(|| format!("failed to submit to {relay_url}"))?;
         eprintln!("[toloo] submitted.");
@@ -431,6 +449,7 @@ async fn cmd_send(
     room_pub: String,
     body: String,
     identity: PathBuf,
+    proxy: Option<Socks5Proxy>,
 ) -> Result<()> {
     let node = load_node_identity(Some(identity))?;
 
@@ -457,6 +476,7 @@ async fn cmd_send(
         vec![join_json, msg_json],
         vec![room_pub],
         0,
+        proxy,
     )
     .await
     .context("relay exchange failed")?;
@@ -477,6 +497,7 @@ async fn cmd_sync(
     identity: Option<PathBuf>,
     output: Option<PathBuf>,
     offer_src: Option<String>,
+    proxy: Option<Socks5Proxy>,
 ) -> Result<()> {
     let node = match identity {
         Some(p) => load_node_identity(Some(p))?,
@@ -502,7 +523,8 @@ async fn cmd_sync(
     };
 
     eprintln!("[toloo] connecting to {relay_url}");
-    let envelopes = ws_pool_exchange(&relay_url, &node, offer, vec![room_pub], after).await?;
+    let envelopes =
+        ws_pool_exchange(&relay_url, &node, offer, vec![room_pub], after, proxy).await?;
     eprintln!("[toloo] received {} envelope(s)", envelopes.len());
 
     match output {
@@ -541,6 +563,8 @@ async fn cmd_relay(
     retention_public_days: u64,
     retention_personal_days: u64,
     retention_private_days: u64,
+    fsync_interval_ms: u64,
+    fsync_batch_bytes: usize,
 ) -> Result<()> {
     let node = load_node_identity(identity)?;
 
@@ -551,6 +575,8 @@ async fn cmd_relay(
         retention_public_days,
         retention_personal_days,
         retention_private_days,
+        fsync_interval_ms,
+        fsync_batch_bytes,
     };
 
     let pool = match db {
@@ -711,6 +737,20 @@ fn cmd_vectors() -> Result<()> {
             "e7_key_hex":        v.e7_key_hex,
             "e7_nonce_hex":      v.e7_nonce_hex,
             "e7_ciphertext_b64": v.e7_ciphertext_b64,
+            "e7_v2": {
+                "shared_hex":       v.e7_v2_shared_hex,
+                "pair_key_hex":     v.e7_v2_pair_key_hex,
+                "salt_hex":         v.e7_v2_salt_hex,
+                "salt_b64":         v.e7_v2_salt_b64,
+                "salt_hash_hex":    v.e7_v2_salt_hash_hex,
+                "okm_hex":          v.e7_v2_okm_hex,
+                "key_hex":          v.e7_v2_key_hex,
+                "nonce_hex":        v.e7_v2_nonce_hex,
+                "plaintext_hex":    v.e7_v2_plaintext_hex,
+                "ciphertext_hex":   v.e7_v2_ciphertext_hex,
+                "ciphertext_b64":   v.e7_v2_ciphertext_b64,
+                "envelope":         serde_json::to_value(&v.e7_v2_envelope)?,
+            },
         },
         "proof_of_work": {
             "e9_required_bits":    16,
@@ -737,6 +777,7 @@ async fn ws_pool_exchange(
     offer: Vec<String>,
     want_rooms: Vec<String>,
     after: u64,
+    proxy: Option<Socks5Proxy>,
 ) -> Result<Vec<Envelope>> {
     use toloo_lib::transport::client::{pool_exchange_ws, PoolExchangeConfig, TlsVerify, WantRoom};
 
@@ -755,6 +796,8 @@ async fn ws_pool_exchange(
                 limit: 1000,
             })
             .collect(),
+        types: Vec::new(),
+        proxy,
         timeout: None,
     };
 

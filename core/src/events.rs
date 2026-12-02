@@ -295,6 +295,69 @@ pub fn make_private_message_with_pair_key(
     Ok(env)
 }
 
+/// Build a v2 encrypted private blob manifest.
+pub fn make_private_blob(
+    sender: &LocalNode,
+    to: &str,
+    to_enc_pub: &str,
+    manifest: &BlobManifest,
+    blob_key: &[u8; 32],
+    plain_size: u64,
+    mime: Option<&str>,
+    name: Option<&str>,
+) -> Result<Envelope> {
+    let mut pair_key = derive_pair_key(&sender.enc.priv_key, to_enc_pub)?;
+    let result = make_private_blob_with_pair_key(
+        sender, to, to_enc_pub, &pair_key, manifest, blob_key, plain_size, mime, name,
+    );
+    pair_key.fill(0);
+    result
+}
+
+/// Build a private blob manifest using a cached pair key.
+pub fn make_private_blob_with_pair_key(
+    sender: &LocalNode,
+    to: &str,
+    to_enc_pub: &str,
+    pair_key: &[u8; 32],
+    manifest: &BlobManifest,
+    blob_key: &[u8; 32],
+    plain_size: u64,
+    mime: Option<&str>,
+    name: Option<&str>,
+) -> Result<Envelope> {
+    manifest.validate()?;
+    let mut content = Map::new();
+    content.insert("hash".to_owned(), Value::String(manifest.hash.clone()));
+    content.insert("size".to_owned(), json!(manifest.size));
+    content.insert("piece_size".to_owned(), json!(manifest.piece_size));
+    content.insert("pieces".to_owned(), json!(manifest.pieces.clone()));
+    content.insert(
+        "blob_key".to_owned(),
+        Value::String(base64url::encode(blob_key)),
+    );
+    content.insert("plain_size".to_owned(), json!(plain_size));
+    if let Some(mime) = mime {
+        content.insert("mime".to_owned(), Value::String(mime.to_owned()));
+    }
+    if let Some(name) = name {
+        content.insert("name".to_owned(), Value::String(name.to_owned()));
+    }
+    let ct = encrypt_private_v2_with_key(
+        &Value::Object(content),
+        &sender.enc.pub_key,
+        to_enc_pub,
+        pair_key,
+    )?;
+    let extra = DatumBodyExtra {
+        to: Some(to.to_owned()),
+        ..Default::default()
+    };
+    let env = make_envelope("private.blob", Some(ct.to_content()), sender, Some(extra))?;
+    validate_event_content(&env)?;
+    Ok(env)
+}
+
 pub fn make_private_read(sender: &LocalNode, to: &str, ids: Vec<String>) -> Result<Envelope> {
     let extra = DatumBodyExtra {
         to: Some(to.to_owned()),
@@ -607,42 +670,36 @@ fn validate_room_blob(d: &DatumBody) -> Result<()> {
         .get("hash")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("room.blob requires c.hash"))?;
-    ensure_hex64(hash, "room.blob hash")?;
-
     let size = c
         .get("size")
         .and_then(Value::as_u64)
         .ok_or_else(|| anyhow!("room.blob requires c.size"))?;
-    if size == 0 {
-        bail!("room.blob size must be > 0");
-    }
-
     let piece_size = c
         .get("piece_size")
         .and_then(Value::as_u64)
         .ok_or_else(|| anyhow!("room.blob requires c.piece_size"))?;
-    if piece_size == 0 {
-        bail!("room.blob piece_size must be > 0");
-    }
-
     let pieces = c
         .get("pieces")
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow!("room.blob requires c.pieces array"))?;
-    if pieces.is_empty() {
-        bail!("room.blob pieces must be non-empty");
+    let pieces = pieces
+        .iter()
+        .map(|piece| {
+            piece
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("room.blob pieces entries must be strings"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    BlobManifest {
+        hash: hash.to_owned(),
+        size,
+        piece_size,
+        pieces,
     }
-    for piece in pieces {
-        let piece_hash = piece
-            .as_str()
-            .ok_or_else(|| anyhow!("room.blob pieces entries must be strings"))?;
-        ensure_hex64(piece_hash, "room.blob piece hash")?;
-    }
-    let expected_pieces = size.div_ceil(piece_size);
-    if pieces.len() as u64 != expected_pieces {
-        bail!("room.blob pieces count must equal ceil(size/piece_size) = {expected_pieces}");
-    }
-    Ok(())
+    .validate()
+    .context("invalid room.blob manifest")
 }
 
 fn validate_private_payload(d: &DatumBody) -> Result<()> {
@@ -770,13 +827,6 @@ fn content_object(d: &DatumBody) -> Result<&Map<String, Value>> {
         .ok_or_else(|| anyhow!("{} content must be an object", d.t))
 }
 
-fn ensure_hex64(v: &str, label: &str) -> Result<()> {
-    if v.len() != 64 || !v.chars().all(|c| c.is_ascii_hexdigit()) {
-        bail!("{label} must be 64 hex chars");
-    }
-    Ok(())
-}
-
 fn ensure_base64url_key(v: &str, label: &str) -> Result<()> {
     if v.len() != 43 {
         bail!("{label} must be 43-char base64url");
@@ -791,9 +841,9 @@ fn ensure_base64url_key(v: &str, label: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        make_node_meta, make_private_message, make_private_message_with_pair_key,
-        make_room_announcement, make_room_blob, make_room_create, make_room_message,
-        validate_event_content, BlobManifest,
+        make_node_meta, make_private_blob, make_private_message,
+        make_private_message_with_pair_key, make_room_announcement, make_room_blob,
+        make_room_create, make_room_message, validate_event_content, BlobManifest,
     };
     use crate::fixtures::*;
     use crate::private::{decrypt_private_v2_with_key, derive_pair_key, PrivateCiphertextV2};
@@ -919,6 +969,29 @@ mod tests {
             decoded.len() > 16,
             "ciphertext must be longer than AEAD tag alone"
         );
+    }
+
+    #[test]
+    fn private_blob_builder_emits_encrypted_manifest() {
+        let sender = mk_node();
+        let recipient = mk_node();
+        let (manifest, _) = crate::blob::split_blob(b"private blob bytes", 8).unwrap();
+        let key = [7u8; 32];
+        let env = make_private_blob(
+            &sender,
+            &recipient.sig.pub_key,
+            &recipient.enc.pub_key,
+            &manifest,
+            &key,
+            18,
+            Some("text/plain"),
+            Some("secret.txt"),
+        )
+        .expect("private.blob builder");
+        assert_eq!(env.d.t, "private.blob");
+        assert_eq!(env.d.to.as_deref(), Some(recipient.sig.pub_key.as_str()));
+        validate_event_content(&env).expect("private.blob should validate");
+        verify_chain(&env).expect("private.blob should verify");
     }
 
     #[test]

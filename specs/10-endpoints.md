@@ -300,9 +300,11 @@ See [7#exchange-request] for the full matching table.
 
 Success response stream:
 - JSON frames: requested signed envelopes
-- Binary frames: blob piece data for `room.blob` or `private.blob`
-  envelopes included in the response (piece-hash-prefixed, see [9#framing])
 - Optional responder-signed `pool.exchange.result` envelope for bookkeeping
+
+Blob pieces are not streamed in `pool.exchange`; `room.blob`/`private.blob`
+metadata is exchanged as events, and the binary pieces are fetched with
+`blob.fetch` (§10.8.5).
 
 Responders SHOULD include `node.meta` envelopes for known reachable peers
 in pool exchange responses. This provides the requester with backup
@@ -411,35 +413,99 @@ Request:
 }
 ```
 
-Success response: one or more binary frames (type `0x01`, see
-[9#framing]) containing the blob data. Each binary frame is prefixed with
-the 32-byte SHA-256 hash. The requester accumulates binary frames and
-verifies `SHA-256(accumulated_bytes) == hash`.
+The `hash` field accepts either a **blob hash** or a **piece hash**:
 
-Error response: JSON frame with `{"error": "not_found"}` if the node does
-not store the requested blob.
+- **Piece hash**: the node returns exactly one binary frame (type `0x01`,
+  see [9#framing]) containing that piece, prefixed with its 32-byte hash.
+- **Blob hash**: the node returns a JSON piece list of everything it has
+  locally:
+
+  ```json
+  {
+    "hash": "<blob hash>",
+    "pieces": [
+      {"index": 0, "hash": "<piece hash>", "size": 262144},
+      {"index": 1, "hash": "<piece hash>", "size": 262144}
+    ]
+  }
+  ```
+
+  Missing indexes are simply absent (partial seeding). The requester then
+  fetches each wanted piece by piece hash. Over WebSocket the list is a
+  text frame followed by `{"done":true}`; over HTTP it is a JSON array
+  containing the list object.
+
+Error response: JSON object with `{"error":"not_found"}` if the requested
+piece or blob is not stored.
 
 Nodes MAY opt out of blob storage entirely. A node that does not store
 blobs returns `not_found` for all `blob.fetch` requests.
 
 #### 10.8.5.1. Piece-Level Fetching
 
-The `hash` field in `blob.fetch` accepts either a **blob hash** or a
-**piece hash**:
+This listing-then-piece flow makes downloads resumable: a client that
+already has pieces 0-3 requests only the missing piece hashes, verifies
+each piece independently, then checks the full blob hash. Piece-level
+fetching also works across multiple partial seeders.
 
-- **Blob hash**: The node returns all locally available pieces for that
-  blob. Each piece is sent as a separate binary frame (type `0x01`)
-  prefixed with the piece's own SHA-256 hash. Partial seeders return only
-  the pieces they have.
-- **Piece hash**: The node returns exactly one binary frame containing
-  that single piece, prefixed with the piece hash.
+#### 10.8.5.2. Blob Upload
 
-The requester determines which mode was used by comparing the response
-hash prefixes against the `pieces[]` array from the `room.blob` envelope.
+Pieces are uploaded in signed binary frames after (or before) publishing
+`room.blob`/`private.blob` metadata. One frame carries one piece:
 
-This enables resumable downloads: a client that already has pieces 0-3
-can request the remaining pieces individually by piece hash from any
-available node.
+```
+0x02 || u32be(meta_len) || blob.push envelope JSON || 0x01 ||
+piece_hash[32] || piece_data
+```
+
+`meta_len` MUST be at most 16 KiB. The embedded envelope is signed by the
+uploader and has type `blob.push`:
+
+```json
+{
+  "d": {
+    "n": "ALICE_SIG",
+    "v": "0.2",
+    "t": "blob.push",
+    "ts": 1710001200000,
+    "c": {
+      "manifest": {
+        "hash": "a1b2c3...",
+        "size": 524288,
+        "piece_size": 262144,
+        "pieces": ["aaa111...", "bbb222..."]
+      },
+      "piece_index": 0
+    }
+  },
+  "p": "ALICE_SIGNATURE"
+}
+```
+
+The receiver MUST verify the envelope signature, validate the manifest,
+check that the frame's piece hash equals `manifest.pieces[piece_index]`,
+check `SHA-256(piece_data) == piece_hash`, and check the piece length
+(`piece_size`, or the remainder for the last piece). Pieces MAY arrive in
+any order and MAY be deduplicated by hash. A node that accepts uploads
+SHOULD store the manifest so blob-hash fetches can list pieces.
+
+Success response:
+
+```json
+{"ok": true, "hash": "<piece hash>", "piece_index": 0, "size": 262144}
+```
+
+Errors use the standard JSON error object (for example
+`invalid_signature`, `invalid_piece`, `storage_unavailable`,
+`blob_store_failed`). WebSocket upload acks are text frames followed by
+`{"done":true}`; HTTP uploads use `application/octet-stream` and receive
+the ack as the response body.
+
+Uploads are content-addressed and optional. Relays MAY apply size,
+per-identity, or total-storage quotas and MAY reject all uploads; they MUST
+still return `not_found` for fetches they cannot serve. Uploading pieces
+does not by itself grant room membership or make the blob visible—clients
+publish the metadata event through the normal room rules.
 
 ### 10.8.6. room.summary
 

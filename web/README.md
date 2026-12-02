@@ -18,9 +18,13 @@ cargo install wasm-bindgen-cli --version 0.2.126 --locked
 cd web
 npm install
 npm run dev      # builds/copies the wasm package, then starts Vite on :5173
-npm test         # transport policy + HTTP transport tests
-npm run build    # wasm + tsc + production bundle in dist/
+npm test         # transport, vault, CSP, and service-worker build tests
+npm run build    # wasm + tsc + production bundle + sw.js in dist/
+npm run preview  # serve dist/ to exercise the service worker
 ```
+
+The service worker is registered only in production builds. `npm run dev`
+serves modules directly and intentionally leaves it disabled.
 
 For a local relay:
 
@@ -39,6 +43,21 @@ Settings. An `http://localhost:5173` page accepts only `http`/`ws`; an `https`
 deployment accepts only `https`/`wss`. The HTTP endpoint emits CORS preflight
 and response headers for browser use.
 
+## Deployment CSP
+
+Production builds inject a CSP meta tag from `src/lib/csp.ts`. The default
+secure build pairs `connect-src 'self' https: wss:` with HTTPS deployments; an
+HTTP/LAN deployment must opt in to the matching insecure pair:
+
+```sh
+TOLOO_WEB_CSP_INSECURE=1 npm run build
+```
+
+That build uses `connect-src 'self' http: ws:`. The Vite dev server does not
+inject a CSP. Scripts are same-origin and use `wasm-unsafe-eval`; inline style
+attributes are allowed because the UI positions menus and the emoji keyboard
+dynamically.
+
 ## Layers
 
 - **`src/lib/wasm.ts`** — typed bridge over the generated JSON contract.
@@ -53,6 +72,32 @@ and response headers for browser use.
   message actions.
 - **`src/components/`** — onboarding, sidebar, chat, DM thread, settings, and
   room modals.
+- **`scripts/service-worker.mjs` + `sw-template.js`** — post-build precache
+  generation for `dist/sw.js`; `public/manifest.webmanifest` supplies the PWA
+  metadata.
+- **`e2e/`** — dependency-free Chromium DevTools Protocol harness that drives
+  two isolated browser profiles against a real local relay.
+
+## Browser E2E
+
+The end-to-end test covers identity setup, relay configuration, room
+create/share, join, send, key-holder commit, and cross-client receipt. It starts
+`toloo relay` and a static server itself; no external network is used. It
+requires Chrome/Chromium on `PATH` or `CHROME_BIN`, plus a built CLI and HTTP
+web bundle:
+
+```sh
+# repository root
+cargo build -p toloo-cli
+
+# web/
+TOLOO_WEB_CSP_INSECURE=1 npm run build
+npm run test:e2e
+```
+
+The test relay uses `ws://` on an HTTP page, so E2E requires the insecure CSP
+build. Core CI runs this flow first, then rebuilds the secure bundle for the
+uploaded artifact.
 
 ## Current scope and limitations
 
@@ -71,8 +116,22 @@ and response headers for browser use.
   moderation actions work. Direct messages use the cached static-static v2
   pair key; add a contact with their signing and encryption public keys to
   start a conversation. Delivery acks are generated automatically.
-  Reactions/edits UI, files/blobs, and offline/service-worker support are not
-  implemented yet.
+- Room messages support reactions and edits. Reactions aggregate unique
+  senders per emoji and use a quick picker; the protocol has no unreact event,
+  so a sender's reaction cannot be removed. Edits apply only when signed by
+  the original author, show an `edited` marker, and update room previews.
+  File attachments use the same blob transfer layer as the native client:
+  room files are split into pieces, encrypted DM files use a per-file
+  ChaCha20-Poly1305 key, and attachment cards download/verify before saving.
+  Transfers use binary WebSocket frames or HTTP octet-stream bodies, show a
+  progress banner with cancel, and keep fetched pieces while falling back
+  across relays.
+- Production builds install a service worker that precaches the app shell
+  (HTML, JS, CSS, wasm, icons) in a content-hashed cache. Offline reloads open
+  the UI and local IndexedDB data; relay syncs resume when connectivity
+  returns. Navigations are network-first with a cached fallback, while hashed
+  assets are cache-first. A new build activates on the next navigation after
+  the current page closes.
 - The hosted client is CA-TLS dependent; self-signed certificates are a native
   client concern. HTTP hosting is dev/LAN only.
 - The room creator is not counted in `members` by the core membership

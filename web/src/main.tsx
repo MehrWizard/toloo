@@ -1,5 +1,6 @@
 import { render } from "solid-js/web";
 import App from "./App";
+import { registerServiceWorker } from "./lib/pwa";
 import { initWasm } from "./lib/wasm";
 import "./styles.css";
 
@@ -9,6 +10,7 @@ if (!root) throw new Error("missing #root");
 try {
     await initWasm();
     render(() => <App />, root);
+    registerServiceWorker();
 } catch (error) {
     root.innerHTML = "";
     const message = document.createElement("pre");

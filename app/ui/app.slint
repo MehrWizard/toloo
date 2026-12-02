@@ -1,10 +1,10 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { PrimaryButton, TextField } from "components.slint";
-import { BlockedRow, MessageRow, RelayRow, RoomRow } from "models.slint";
+import { BlockedRow, DmRow, MessageRow, RelayRow, RoomRow } from "models.slint";
 import { RoomsPane } from "rooms.slint";
 import { ChatPane } from "chat.slint";
-import { AddRoomSheet, AlertSheet, ExportSheet, ImportSheet, RenameSheet, SettingsSheet } from "sheets.slint";
+import { AddRoomSheet, AlertSheet, DmSheet, ExportSheet, ImportSheet, RenameSheet, SettingsSheet } from "sheets.slint";
 
 export component AppWindow inherits Window {
     title: "Toloo";
@@ -34,6 +34,9 @@ export component AppWindow inherits Window {
     in property <bool> rtl: false;
     in property <bool> notifications-enabled: false;
     in property <bool> warming: false;
+    in property <bool> transfer-active: false;
+    in property <string> transfer-label: "";
+    in property <float> transfer-progress: 0;
     in property <string> export-text: "";
     in property <string> export-kind: "";
     in property <bool> host-running: false;
@@ -46,8 +49,16 @@ export component AppWindow inherits Window {
     in-out property <string> lock-passphrase: "";
     in-out property <string> lock-confirm: "";
     in property <[RelayRow]> relays;
+    in property <string> socks5: "";
     in property <[BlockedRow]> blocked;
     in property <[RoomRow]> rooms;
+    in property <[DmRow]> dm-rows;
+    in property <string> active-dm;
+    in property <string> active-dm-name;
+    in property <string> active-dm-initial;
+    in property <string> active-dm-key;
+    in property <string> active-dm-avatar-path;
+    in property <int> active-dm-avatar-palette: 0;
     in property <[MessageRow]> messages;
 
     in-out property <string> search: "";
@@ -58,6 +69,7 @@ export component AppWindow inherits Window {
     in-out property <bool> feedback-open: false;
 
     in-out property <string> relay-input: "";
+    in-out property <string> socks5-input: "";
     in-out property <string> create-room-name: "";
     in-out property <string> join-input: "";
     in-out property <string> sig-seed: "";
@@ -70,6 +82,9 @@ export component AppWindow inherits Window {
     in-out property <string> identity-input: "";
     in-out property <string> encrypted-input: "";
     in-out property <string> rename-input: "";
+    in-out property <string> dm-sig-input: "";
+    in-out property <string> dm-enc-input: "";
+    in-out property <string> dm-name-input: "";
     in-out property <string> host-port: "17701";
     in-out property <string> host-proto: "ws";
 
@@ -88,6 +103,7 @@ export component AppWindow inherits Window {
     callback remove-identity();
     callback add-relay(string);
     callback remove-relay(string);
+    callback set-socks5(string);
     callback create-room(string);
     callback join-room(string);
     callback select-room(string);
@@ -95,6 +111,14 @@ export component AppWindow inherits Window {
     callback sync-now();
     callback sync-room(string);
     callback send-message(string);
+    callback attach-file();
+    callback download-attachment(string, string);
+    callback add-dm-contact(string, string, string);
+    callback select-dm(string);
+    callback clear-active-dm();
+    callback sync-dms();
+    callback send-dm(string);
+    callback cancel-transfer();
     callback import-discovery(string);
     callback export-invite(string);
     callback export-messages(string);
@@ -118,6 +142,7 @@ export component AppWindow inherits Window {
     callback delete-selected([string]);
     callback share-text(string);
 
+    private property <bool> dm-mode: root.active-dm != "";
     private property <bool> phone: root.width < 700px;
     private property <bool> tablet: root.width >= 700px && root.width < 1024px;
     private property <length> inset-left: root.safe-area-insets.left;
@@ -219,6 +244,7 @@ export component AppWindow inherits Window {
             width: root.width - root.inset-left - root.inset-right;
             height: root.content-height;
             rooms: root.rooms;
+            dm-rows: root.dm-rows;
             identity-label: root.identity-label;
             identity-initial: root.identity-initial;
             identity-avatar-path: root.identity-avatar-path;
@@ -232,6 +258,11 @@ export component AppWindow inherits Window {
             select-room(id) => {
                 root.emoji-open = false;
                 root.select-room(id);
+                root.page = 1;
+            }
+            select-dm(id) => {
+                root.emoji-open = false;
+                root.select-dm(id);
                 root.page = 1;
             }
             sync-room(id) => { root.sync-room(id); }
@@ -254,6 +285,7 @@ export component AppWindow inherits Window {
             search-changed(query) => { root.search-changed(query); }
             add-room => { root.open-sheet(1); }
             import-room => { root.open-sheet(2); }
+            new-dm => { root.open-sheet(7); }
             open-settings => { root.open-sheet(3); }
             open-relays => { root.open-sheet(3); }
         }
@@ -264,16 +296,19 @@ export component AppWindow inherits Window {
             width: root.width - root.inset-left - root.inset-right;
             height: root.content-height;
             messages: root.messages;
-            room-name: root.active-room;
-            room-id: root.room-key;
-            room-id-full: root.active-room-id;
-            room-initial: root.room-initial;
-            room-has-key: root.room-has-key;
-            room-avatar-path: root.room-avatar-path;
-            room-avatar-palette: root.room-avatar-palette;
-            members-label: root.members-label;
+            dm-mode: root.dm-mode;
+            room-name: root.dm-mode ? root.active-dm-name : root.active-room;
+            room-id: root.dm-mode ? root.active-dm-key : root.room-key;
+            room-id-full: root.dm-mode ? root.active-dm : root.active-room-id;
+            room-initial: root.dm-mode ? root.active-dm-initial : root.room-initial;
+            room-has-key: root.dm-mode ? false : root.room-has-key;
+            room-avatar-path: root.dm-mode
+                ? root.active-dm-avatar-path : root.room-avatar-path;
+            room-avatar-palette: root.dm-mode
+                ? root.active-dm-avatar-palette : root.room-avatar-palette;
+            members-label: root.dm-mode ? "End-to-end encrypted" : root.members-label;
             status: root.status;
-            has-room: root.active-room-id != "";
+            has-room: root.dm-mode || root.active-room-id != "";
             show-back: true;
             rtl: root.rtl;
             message-input <=> root.message-input;
@@ -284,6 +319,8 @@ export component AppWindow inherits Window {
                 root.page = 0;
             }
             sync-room => { root.sync-now(); }
+            sync-dms => { root.sync-dms(); }
+            send-dm(body) => { root.send-dm(body); }
             share-room => {
                 root.export-invite(root.active-room-id);
                 root.open-sheet(4);
@@ -294,6 +331,8 @@ export component AppWindow inherits Window {
             }
             open-settings => { root.open-sheet(3); }
             send-message(body) => { root.send-message(body); }
+            attach-file => { root.attach-file(); }
+            download-attachment(hash, name) => { root.download-attachment(hash, name); }
             copy-text(value) => { root.copy-text(value); }
             copy-selected(eids) => { root.copy-selected(eids); }
             delete-selected(eids) => { root.delete-selected(eids); }
@@ -325,6 +364,7 @@ export component AppWindow inherits Window {
                 width: root.tablet ? Theme.rail-width : Theme.sidebar-width;
                 height: 100%;
                 rooms: root.rooms;
+                dm-rows: root.dm-rows;
                 identity-label: root.identity-label;
                 identity-initial: root.identity-initial;
                 identity-avatar-path: root.identity-avatar-path;
@@ -337,6 +377,10 @@ export component AppWindow inherits Window {
                 select-room(id) => {
                     root.emoji-open = false;
                     root.select-room(id);
+                }
+                select-dm(id) => {
+                    root.emoji-open = false;
+                    root.select-dm(id);
                 }
                 sync-room(id) => { root.sync-room(id); }
                 share-room(id) => {
@@ -358,6 +402,7 @@ export component AppWindow inherits Window {
                 search-changed(query) => { root.search-changed(query); }
                 add-room => { root.open-sheet(1); }
                 import-room => { root.open-sheet(2); }
+                new-dm => { root.open-sheet(7); }
                 open-settings => { root.open-sheet(3); }
                 open-relays => { root.open-sheet(3); }
             }
@@ -366,16 +411,19 @@ export component AppWindow inherits Window {
                 width: root.width - (root.tablet ? Theme.rail-width : Theme.sidebar-width) - 1px;
                 height: parent.height - (root.emoji-open ? root.emoji-panel-height : 0px);
                 messages: root.messages;
-                room-name: root.active-room;
-                room-id: root.room-key;
-                room-id-full: root.active-room-id;
-                room-initial: root.room-initial;
-                room-has-key: root.room-has-key;
-                room-avatar-path: root.room-avatar-path;
-                room-avatar-palette: root.room-avatar-palette;
-                members-label: root.members-label;
+                dm-mode: root.dm-mode;
+                room-name: root.dm-mode ? root.active-dm-name : root.active-room;
+                room-id: root.dm-mode ? root.active-dm-key : root.room-key;
+                room-id-full: root.dm-mode ? root.active-dm : root.active-room-id;
+                room-initial: root.dm-mode ? root.active-dm-initial : root.room-initial;
+                room-has-key: root.dm-mode ? false : root.room-has-key;
+                room-avatar-path: root.dm-mode
+                    ? root.active-dm-avatar-path : root.room-avatar-path;
+                room-avatar-palette: root.dm-mode
+                    ? root.active-dm-avatar-palette : root.room-avatar-palette;
+                members-label: root.dm-mode ? "End-to-end encrypted" : root.members-label;
                 status: root.status;
-                has-room: root.active-room-id != "";
+                has-room: root.dm-mode || root.active-room-id != "";
                 show-back: false;
                 rtl: root.rtl;
                 message-input <=> root.message-input;
@@ -383,6 +431,8 @@ export component AppWindow inherits Window {
                 focus-request <=> root.focus-request;
                 back => { }
                 sync-room => { root.sync-now(); }
+                sync-dms => { root.sync-dms(); }
+                send-dm(body) => { root.send-dm(body); }
                 share-room => {
                     root.export-invite(root.active-room-id);
                     root.open-sheet(4);
@@ -393,6 +443,8 @@ export component AppWindow inherits Window {
                 }
                 open-settings => { root.open-sheet(3); }
                 send-message(body) => { root.send-message(body); }
+                attach-file => { root.attach-file(); }
+                download-attachment(hash, name) => { root.download-attachment(hash, name); }
                 copy-text(value) => { root.copy-text(value); }
                 copy-selected(eids) => { root.copy-selected(eids); }
                 delete-selected(eids) => { root.delete-selected(eids); }
@@ -414,7 +466,7 @@ export component AppWindow inherits Window {
             }
         }
 
-        if root.emoji-open && root.active-room-id != ""
+        if root.emoji-open && (root.dm-mode || root.active-room-id != "")
             && (!root.phone || root.page == 1) : Rectangle {
             x: root.phone
                 ? root.inset-left
@@ -533,6 +585,8 @@ export component AppWindow inherits Window {
                     rtl: root.rtl;
                     notifications-enabled: root.notifications-enabled;
                     network-label: root.network-label;
+                    socks5: root.socks5;
+                    socks5-input <=> root.socks5-input;
                     host-running: root.host-running;
                     host-auto-start: root.host-auto-start;
                     host-address: root.host-address;
@@ -566,6 +620,7 @@ export component AppWindow inherits Window {
                     unblock-node(node) => { root.unblock-node(node); }
                     set-rtl(enabled) => { root.set-rtl(enabled); }
                     set-notifications(enabled) => { root.set-notifications(enabled); }
+                    set-socks5(value) => { root.set-socks5(value); }
                     start-host(port, proto) => { root.start-host(port, proto); }
                     stop-host => { root.stop-host(); }
                     set-host-auto-start(enabled, port, proto) => {
@@ -591,6 +646,21 @@ export component AppWindow inherits Window {
                         root.rename-room(root.selected-room-id, name);
                         root.rename-input = "";
                         root.close-sheet();
+                    }
+                }
+
+                if root.sheet == 7 : DmSheet {
+                    dm-sig-input <=> root.dm-sig-input;
+                    dm-enc-input <=> root.dm-enc-input;
+                    dm-name-input <=> root.dm-name-input;
+                    close => { root.close-sheet(); }
+                    add-dm(sig, enc, name) => {
+                        root.add-dm-contact(sig, enc, name);
+                        root.dm-sig-input = "";
+                        root.dm-enc-input = "";
+                        root.dm-name-input = "";
+                        root.close-sheet();
+                        root.page = 1;
                     }
                 }
             }
@@ -622,6 +692,59 @@ export component AppWindow inherits Window {
                 AlertSheet {
                     message: root.feedback-message;
                     close => { root.feedback-open = false; }
+                }
+            }
+        }
+    }
+
+    if root.transfer-active && !root.locked : Rectangle {
+        x: max(12px, (root.width - 360px) / 2);
+        y: root.height - 82px - root.inset-bottom;
+        width: min(360px, root.width - 24px);
+        height: 58px;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+
+        HorizontalLayout {
+            padding: 10px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 5px;
+                Text {
+                    text: root.transfer-label;
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    overflow: elide;
+                }
+                Rectangle {
+                    height: 3px;
+                    border-radius: 2px;
+                    background: Theme.surface-2;
+                    Rectangle {
+                        width: parent.width * root.transfer-progress;
+                        height: 3px;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+            Rectangle {
+                width: 58px;
+                height: 34px;
+                border-radius: Theme.radius-sm;
+                background: Theme.surface-2;
+                Text {
+                    text: "Cancel";
+                    color: Theme.accent;
+                    font-size: Theme.font-xs;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    clicked => { root.cancel-transfer(); }
                 }
             }
         }

@@ -63,6 +63,80 @@ export component AddRoomSheet inherits Rectangle {
     }
 }
 
+export component DmSheet inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    in-out property <string> dm-sig-input: "";
+    in-out property <string> dm-enc-input: "";
+    in-out property <string> dm-name-input: "";
+    callback close();
+    callback add-dm(string, string, string);
+
+    background: transparent;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text {
+                text: "New direct message";
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 700;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                clicked => { root.close(); }
+            }
+        }
+        Divider {}
+        Text {
+            text: "Ask your contact for both public keys. Messages are encrypted locally and delivered through your relays.";
+            color: Theme.text-2;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        FieldLabel { text: "SIGNING KEY"; }
+        TextField {
+            text <=> root.dm-sig-input;
+            placeholder: "Signing public key";
+        }
+        FieldLabel { text: "ENCRYPTION KEY"; }
+        TextField {
+            text <=> root.dm-enc-input;
+            placeholder: "Encryption public key";
+        }
+        TextField {
+            text <=> root.dm-name-input;
+            placeholder: "Display name (optional)";
+            accepted => {
+                if (root.dm-sig-input != "" && root.dm-enc-input != "") {
+                    root.add-dm(root.dm-sig-input, root.dm-enc-input, root.dm-name-input);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            SecondaryButton {
+                text: "Cancel";
+                clicked => { root.close(); }
+            }
+            PrimaryButton {
+                text: "Start conversation";
+                enabled: root.dm-sig-input != "" && root.dm-enc-input != "";
+                clicked => {
+                    root.add-dm(root.dm-sig-input, root.dm-enc-input, root.dm-name-input);
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
 export component SettingsSheet inherits Rectangle {
     width: 100%;
     height: 100%;
@@ -76,6 +150,8 @@ export component SettingsSheet inherits Rectangle {
     in property <bool> rtl: false;
     in property <bool> notifications-enabled: false;
     in property <string> network-label: "";
+    in property <string> socks5: "";
+    in-out property <string> socks5-input: "";
     in property <bool> host-running: false;
     in property <bool> host-auto-start: false;
     in property <string> host-address: "";
@@ -103,6 +179,7 @@ export component SettingsSheet inherits Rectangle {
     callback unblock-node(string);
     callback set-rtl(bool);
     callback set-notifications(bool);
+    callback set-socks5(string);
     callback start-host(string, string);
     callback stop-host();
     callback set-host-auto-start(bool, string, string);
@@ -304,6 +381,41 @@ export component SettingsSheet inherits Rectangle {
                             tint: Theme.danger;
                             button-size: 32px;
                             clicked => { root.remove-relay(relay.url); }
+                        }
+                    }
+                }
+
+                Divider {}
+                FieldLabel { text: "SOCKS5 PROXY"; }
+                Text {
+                    text: root.socks5 == "" ? "Direct connections" : root.socks5;
+                    color: Theme.text-2;
+                    font-size: Theme.font-xs;
+                    font-family: "monospace";
+                    wrap: word-wrap;
+                }
+                TextField {
+                    text <=> root.socks5-input;
+                    placeholder: "socks5://127.0.0.1:1080";
+                    accepted => {
+                        if (root.socks5-input != "") {
+                            root.set-socks5(root.socks5-input);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    SecondaryButton {
+                        text: "Save proxy";
+                        enabled: root.socks5-input != "";
+                        clicked => { root.set-socks5(root.socks5-input); }
+                    }
+                    SecondaryButton {
+                        text: "Clear";
+                        enabled: root.socks5 != "";
+                        clicked => {
+                            root.socks5-input = "";
+                            root.set-socks5("");
                         }
                     }
                 }

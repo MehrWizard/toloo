@@ -279,11 +279,12 @@ private messaging simply ignore `private.message` envelopes.
 **Event Types**:
 - `room.blob`: Blob metadata in a room channel (hash, size, mime, name)
 - `private.blob`: Encrypted blob metadata for 1:1 messages
-- `blob.fetch`: Fetch blob binary by SHA-256 content hash
+- `blob.fetch`: Fetch one piece by hash, or list stored pieces for a blob hash
+- `blob.push`: Signed upload metadata embedded in a `0x02` binary piece frame
 
 **Storage**:
 - Blob binaries are cacheable (re-fetchable from peers)
-- Nodes MAY opt out of blob storage entirely
+- Nodes MAY opt out of blob storage or uploads entirely
 
 **OPTIONAL for all conformance levels.** Nodes that do not support blobs
 return `not_found` for all `blob.fetch` requests. Messages referencing

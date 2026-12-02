@@ -21,8 +21,14 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::{spawn_local, LocalSet};
-use tokio_tungstenite::accept_async;
+use tokio_tungstenite::accept_async_with_config;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
+
+/// Upper bound for one client request payload on both WebSocket and HTTP.
+/// The HTTP body was already limited to this; applying the same cap to WS
+/// replaces tungstenite's 64 MiB message default.
+const MAX_REQUEST_BYTES: usize = 1 << 20;
 
 /// Combined trait for erased stream type.
 /// Both `TcpStream` and `TlsStream<TcpStream>` implement this.
@@ -32,8 +38,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> AnyStream for T {}
 /// Boxed erased stream for the accept loop handler.
 type BoxedStream = Box<dyn AnyStream>;
 
+use crate::blob::PIECE_FRAME_TYPE;
 use crate::pool::Pool;
 use crate::requests::batch::{try_batch_or_direct, BatchProcessor};
+use crate::requests::handlers::handle_blob_push_frame;
 use crate::types::{LocalNode, LocalRoom};
 
 // ══════════════════════════════════════════════════════════════════════
@@ -255,6 +263,12 @@ where
     anyhow::bail!("TLS support requires the 'tls' feature")
 }
 
+fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_REQUEST_BYTES))
+        .max_frame_size(Some(MAX_REQUEST_BYTES))
+}
+
 /// Drive a WebSocket session over any `AsyncRead + AsyncWrite + Unpin` stream.
 /// Used by both plain `ws` and TLS `wss`.
 async fn do_ws_session(
@@ -263,7 +277,9 @@ async fn do_ws_session(
     config: Arc<RelayConfig>,
 ) -> Result<()> {
     bump_metrics(&config, true);
-    let mut ws = accept_async(stream).await.context("WebSocket upgrade")?;
+    let mut ws = accept_async_with_config(stream, Some(ws_config()))
+        .await
+        .context("WebSocket upgrade")?;
     let result = async {
         while let Some(msg) = ws.next().await {
             let msg = msg.context("WebSocket read")?;
@@ -279,19 +295,41 @@ async fn do_ws_session(
                         if let Some(m) = &config.metrics {
                             m.bytes_out.fetch_add(v.len() as u64, Ordering::Relaxed);
                         }
-                        ws.feed(Message::Binary(v.into()))
-                            .await
-                            .context("WS send")?;
+                        if v.first() == Some(&PIECE_FRAME_TYPE) {
+                            ws.feed(Message::Binary(v.into()))
+                                .await
+                                .context("WS blob send")?;
+                        } else {
+                            let text = String::from_utf8(v).context("WS response not UTF-8")?;
+                            ws.feed(Message::Text(text.into()))
+                                .await
+                                .context("WS send")?;
+                        }
                     }
                     // Signal end of response batch so clients can proceed.
-                    ws.feed(Message::Binary(
-                        r#"{"done":true}"#.as_bytes().to_vec().into(),
-                    ))
-                    .await
-                    .context("WS done")?;
+                    ws.feed(Message::Text(r#"{"done":true}"#.to_owned().into()))
+                        .await
+                        .context("WS done")?;
                     ws.flush().await.context("WS flush")?;
                 }
-                Message::Binary(_) => {}
+                Message::Binary(bytes) => {
+                    if let Some(m) = &config.metrics {
+                        m.bytes_in.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                    }
+                    let ack =
+                        handle_blob_push_frame(bytes.to_vec(), Arc::clone(&config.pool)).await;
+                    if let Some(m) = &config.metrics {
+                        m.bytes_out.fetch_add(ack.len() as u64, Ordering::Relaxed);
+                    }
+                    let text = String::from_utf8(ack).context("blob push ack not UTF-8")?;
+                    ws.feed(Message::Text(text.into()))
+                        .await
+                        .context("WS blob ack")?;
+                    ws.feed(Message::Text(r#"{"done":true}"#.to_owned().into()))
+                        .await
+                        .context("WS blob done")?;
+                    ws.flush().await.context("WS blob flush")?;
+                }
                 Message::Close(_) => break,
                 Message::Ping(p) => {
                     ws.send(Message::Pong(p)).await.context("WS pong")?;
@@ -396,10 +434,13 @@ async fn do_http_connection(
     let path = parts.next().unwrap_or("");
 
     let mut content_length: usize = 0;
+    let mut content_type = String::new();
     for line in lines {
         let ll = line.to_ascii_lowercase();
         if let Some(rest) = ll.strip_prefix("content-length:") {
             content_length = rest.trim().parse().unwrap_or(0);
+        } else if let Some(rest) = ll.strip_prefix("content-type:") {
+            content_type = rest.trim().to_owned();
         }
     }
 
@@ -435,7 +476,7 @@ async fn do_http_connection(
     }
 
     // Read request body.
-    if content_length > 1 << 20 {
+    if content_length > MAX_REQUEST_BYTES {
         anyhow::bail!("HTTP request body too large: {content_length} bytes");
     }
     let mut body = vec![0u8; content_length];
@@ -449,18 +490,67 @@ async fn do_http_connection(
         m.bytes_in.fetch_add(body.len() as u64, Ordering::Relaxed);
     }
 
-    let responses = dispatch_common(body, &config).await;
-    // Concatenate response bytes into a JSON array: [env1,env2,...]
-    let mut resp_body =
-        Vec::with_capacity(responses.iter().map(|r| r.len()).sum::<usize>() + responses.len() + 2);
-    resp_body.push(b'[');
-    for (i, r) in responses.iter().enumerate() {
-        if i > 0 {
-            resp_body.push(b',');
+    // Binary upload: one signed blob.push frame, one JSON ack.
+    if content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .eq_ignore_ascii_case("application/octet-stream")
+    {
+        let ack = handle_blob_push_frame(body, Arc::clone(&config.pool)).await;
+        if let Some(m) = &config.metrics {
+            m.bytes_out.fetch_add(ack.len() as u64, Ordering::Relaxed);
+            m.active.fetch_sub(1, Ordering::Relaxed);
         }
-        resp_body.extend_from_slice(r);
+        let resp_headers = format!(
+            "HTTP/1.1 200 OK\r\n\
+             Access-Control-Allow-Origin: *\r\n\
+             Content-Type: application/json\r\n\
+             Content-Length: {}\r\n\
+             Connection: close\r\n\r\n",
+            ack.len()
+        );
+        stream
+            .write_all(resp_headers.as_bytes())
+            .await
+            .context("HTTP write headers")?;
+        stream.write_all(&ack).await.context("HTTP write body")?;
+        stream.flush().await.context("HTTP flush")?;
+        return Ok(());
     }
-    resp_body.push(b']');
+
+    let responses = dispatch_common(body, &config).await;
+    let binary_count = responses
+        .iter()
+        .filter(|r| r.first() == Some(&PIECE_FRAME_TYPE))
+        .count();
+    let (resp_body, response_type) = if responses.len() == 1 && binary_count == 1 {
+        (
+            responses.into_iter().next().expect("one response"),
+            "application/octet-stream",
+        )
+    } else if binary_count > 0 {
+        (
+            b"{\"error\":\"invalid_blob_fetch\",\"message\":\"request one piece per HTTP request\"}"
+                .to_vec(),
+            "application/json",
+        )
+    } else {
+        // Concatenate response bytes into a JSON array: [env1,env2,...]
+        let mut body = Vec::with_capacity(
+            responses.iter().map(|r| r.len()).sum::<usize>() + responses.len() + 2,
+        );
+        body.push(b'[');
+        for (i, r) in responses.iter().enumerate() {
+            if i > 0 {
+                body.push(b',');
+            }
+            body.extend_from_slice(r);
+        }
+        body.push(b']');
+        (body, "application/json")
+    };
 
     if let Some(m) = &config.metrics {
         m.bytes_out
@@ -471,9 +561,10 @@ async fn do_http_connection(
     let resp_headers = format!(
         "HTTP/1.1 200 OK\r\n\
          Access-Control-Allow-Origin: *\r\n\
-         Content-Type: application/json\r\n\
+         Content-Type: {}\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\r\n",
+        response_type,
         resp_body.len()
     );
     stream
@@ -507,12 +598,20 @@ async fn dispatch_common(mut bytes: Vec<u8>, config: &Arc<RelayConfig>) -> Vec<V
             {
                 Ok(responses) => responses,
                 Err(e) => {
-                    vec![format!("{{\"error\":\"internal\",\"message\":\"{}\"}}", e).into_bytes()]
+                    vec![
+                        serde_json::json!({ "error": "internal", "message": e.to_string() })
+                            .to_string()
+                            .into_bytes(),
+                    ]
                 }
             }
         }
         Err(e) => {
-            vec![format!("{{\"error\":\"invalid_envelope\",\"message\":\"{}\"}}", e).into_bytes()]
+            vec![
+                serde_json::json!({ "error": "invalid_envelope", "message": e.to_string() })
+                    .to_string()
+                    .into_bytes(),
+            ]
         }
     }
 }
@@ -535,4 +634,417 @@ fn bump_metrics(config: &Arc<RelayConfig>, connect: bool) {
 
 fn log_info(msg: String) {
     eprintln!("[toloo] {msg}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::connect_async;
+    use tokio_tungstenite::tungstenite::Message;
+
+    fn blob_test_config(tag: &str) -> (std::path::PathBuf, Arc<RelayConfig>) {
+        let base = std::env::temp_dir().join(format!(
+            "toloo-server-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let pool = Arc::new(Pool::open_default(base.to_str().unwrap()).expect("pool"));
+        let config = Arc::new(RelayConfig {
+            node: crate::fixtures::mk_node(),
+            endpoints: vec![],
+            pool,
+            rooms: std::collections::HashMap::new(),
+            metrics: None,
+            batch_processor: None,
+        });
+        (base, config)
+    }
+
+    #[tokio::test]
+    async fn ws_blob_upload_and_fetch_frames() {
+        let (base, config) = blob_test_config("blob-ws");
+        let node = crate::fixtures::mk_node();
+        let data = b"hello blob";
+        let (manifest, pieces) = crate::blob::split_blob(data, 4).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            do_ws_session(Box::new(stream), addr, Arc::clone(&config))
+                .await
+                .unwrap();
+        };
+        let client = async {
+            let (mut ws, _) = connect_async(format!("ws://{addr}")).await.unwrap();
+
+            for (index, piece) in pieces.iter().enumerate() {
+                let envelope = crate::blob::make_blob_push(&node, &manifest, index as u32).unwrap();
+                let envelope_json = crate::envelope::envelope_to_json_string(&envelope);
+                let frame = crate::blob::encode_blob_push_frame(
+                    &envelope_json,
+                    &manifest.pieces[index],
+                    piece,
+                )
+                .unwrap();
+                ws.send(Message::Binary(frame.into())).await.unwrap();
+                let ack = match ws.next().await.unwrap().unwrap() {
+                    Message::Text(text) => text.to_string(),
+                    other => panic!("expected text ack, got {other:?}"),
+                };
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&ack).unwrap()["ok"],
+                    true
+                );
+                assert!(matches!(
+                    ws.next().await.unwrap().unwrap(),
+                    Message::Text(_)
+                ));
+            }
+
+            let list_request = crate::blob::make_blob_fetch(&node, &manifest.hash).unwrap();
+            let list_json = crate::envelope::envelope_to_json_string(&list_request);
+            ws.send(Message::Text(list_json.into())).await.unwrap();
+            let list = match ws.next().await.unwrap().unwrap() {
+                Message::Text(text) => text.to_string(),
+                other => panic!("expected text list, got {other:?}"),
+            };
+            let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+            assert_eq!(list["pieces"].as_array().unwrap().len(), pieces.len());
+            assert!(matches!(
+                ws.next().await.unwrap().unwrap(),
+                Message::Text(_)
+            ));
+
+            let piece_request = crate::blob::make_blob_fetch(&node, &manifest.pieces[0]).unwrap();
+            let piece_json = crate::envelope::envelope_to_json_string(&piece_request);
+            ws.send(Message::Text(piece_json.into())).await.unwrap();
+            let frame = match ws.next().await.unwrap().unwrap() {
+                Message::Binary(bytes) => bytes,
+                other => panic!("expected binary piece, got {other:?}"),
+            };
+            let (hash, piece) = crate::blob::decode_piece_frame(&frame).unwrap();
+            assert_eq!(crate::hex::encode(hash), manifest.pieces[0]);
+            assert_eq!(piece, pieces[0].as_slice());
+            assert!(matches!(
+                ws.next().await.unwrap().unwrap(),
+                Message::Text(_)
+            ));
+
+            ws.close(None).await.unwrap();
+        };
+
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(server, client);
+        })
+        .await
+        .expect("ws blob test timed out");
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    async fn http_post(addr: SocketAddr, path: &str, content_type: &str, body: &[u8]) -> Vec<u8> {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let headers = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(headers.as_bytes()).await.unwrap();
+        stream.write_all(body).await.unwrap();
+        stream.flush().await.unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        response
+    }
+
+    #[tokio::test]
+    async fn http_blob_upload_and_fetch_frames() {
+        let (base, config) = blob_test_config("blob-http");
+        let node = crate::fixtures::mk_node();
+        let data = b"http blob";
+        let (manifest, pieces) = crate::blob::split_blob(data, 4).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = async {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().await.unwrap();
+                do_http_connection(Box::new(stream), addr, Arc::clone(&config), "/toloo")
+                    .await
+                    .unwrap();
+            }
+        };
+        let client = async {
+            let envelope = crate::blob::make_blob_push(&node, &manifest, 0).unwrap();
+            let envelope_json = crate::envelope::envelope_to_json_string(&envelope);
+            let frame = crate::blob::encode_blob_push_frame(
+                &envelope_json,
+                &manifest.pieces[0],
+                &pieces[0],
+            )
+            .unwrap();
+            let response = http_post(addr, "/toloo", "application/octet-stream", &frame).await;
+            let split = response
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .expect("HTTP header end");
+            let ack: serde_json::Value = serde_json::from_slice(&response[split + 4..]).unwrap();
+            assert_eq!(ack["ok"], true);
+
+            let request = crate::blob::make_blob_fetch(&node, &manifest.pieces[0]).unwrap();
+            let request_json = crate::envelope::envelope_to_json_string(&request);
+            let response =
+                http_post(addr, "/toloo", "application/json", request_json.as_bytes()).await;
+            let split = response
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .expect("HTTP header end");
+            let headers = String::from_utf8_lossy(&response[..split]).to_ascii_lowercase();
+            assert!(headers.contains("content-type: application/octet-stream"));
+            let (hash, piece) = crate::blob::decode_piece_frame(&response[split + 4..]).unwrap();
+            assert_eq!(crate::hex::encode(hash), manifest.pieces[0]);
+            assert_eq!(piece, pieces[0].as_slice());
+        };
+
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(server, client);
+        })
+        .await
+        .expect("http blob test timed out");
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[tokio::test]
+    async fn blob_client_upload_and_download_round_trip() {
+        let (base, config) = blob_test_config("blob-client");
+        let node = crate::fixtures::mk_node();
+        let data = b"client blob transfer";
+        let (manifest, pieces) = crate::blob::split_blob(data, 5).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("ws://{addr}");
+
+        let server = async {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().await.unwrap();
+                do_ws_session(Box::new(stream), addr, Arc::clone(&config))
+                    .await
+                    .unwrap();
+            }
+        };
+        let client = async {
+            crate::transport::client::blob_upload(
+                &url,
+                &node,
+                &manifest,
+                &pieces,
+                crate::transport::client::TlsVerify::Standard,
+                None,
+            )
+            .await
+            .unwrap();
+            let downloaded = crate::transport::client::blob_download(
+                &url,
+                &node,
+                &manifest,
+                crate::transport::client::TlsVerify::Standard,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(downloaded, data);
+        };
+
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(server, client);
+        })
+        .await
+        .expect("blob client test timed out");
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[tokio::test]
+    async fn http_blob_client_upload_and_download_round_trip() {
+        let (base, config) = blob_test_config("blob-http-client");
+        let node = crate::fixtures::mk_node();
+        let data = b"http client blob transfer";
+        let (manifest, pieces) = crate::blob::split_blob(data, 5).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{addr}/toloo");
+
+        let server = async {
+            for _ in 0..pieces.len() * 2 {
+                let (stream, _) = listener.accept().await.unwrap();
+                do_http_connection(Box::new(stream), addr, Arc::clone(&config), "/toloo")
+                    .await
+                    .unwrap();
+            }
+        };
+        let client = async {
+            crate::transport::client::blob_upload(
+                &url,
+                &node,
+                &manifest,
+                &pieces,
+                crate::transport::client::TlsVerify::Standard,
+                None,
+            )
+            .await
+            .unwrap();
+            let downloaded = crate::transport::client::blob_download(
+                &url,
+                &node,
+                &manifest,
+                crate::transport::client::TlsVerify::Standard,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(downloaded, data);
+        };
+
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(server, client);
+        })
+        .await
+        .expect("HTTP blob client test timed out");
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[tokio::test]
+    async fn blob_download_resumes_across_relays_and_reports_progress() {
+        use std::sync::atomic::AtomicBool;
+
+        let (base_a, config_a) = blob_test_config("blob-resume-a");
+        let (base_b, config_b) = blob_test_config("blob-resume-b");
+        let data = b"resume across relay peers";
+        let (manifest, pieces) = crate::blob::split_blob(data, 5).unwrap();
+        config_a
+            .pool
+            .put_blob_piece_by_hash(&manifest.pieces[0], &pieces[0])
+            .unwrap();
+        config_a.pool.put_blob_manifest(&manifest).unwrap();
+        for (index, piece) in pieces.iter().enumerate() {
+            config_b
+                .pool
+                .put_blob_piece_by_hash(&manifest.pieces[index], piece)
+                .unwrap();
+        }
+        config_b.pool.put_blob_manifest(&manifest).unwrap();
+
+        let listener_a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener_b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+        let urls = vec![format!("ws://{addr_a}"), format!("ws://{addr_b}")];
+        let node = crate::fixtures::mk_node();
+        let server_a = async {
+            let (stream, _) = listener_a.accept().await.unwrap();
+            let _ = do_ws_session(Box::new(stream), addr_a, Arc::clone(&config_a)).await;
+        };
+        let server_b = async {
+            let (stream, _) = listener_b.accept().await.unwrap();
+            let _ = do_ws_session(Box::new(stream), addr_b, Arc::clone(&config_b)).await;
+        };
+        let client = async {
+            let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let sent = std::sync::Arc::clone(&progress);
+            let cancel = std::sync::Arc::new(AtomicBool::new(false));
+            let mut control = crate::transport::client::BlobTransferControl::new(cancel)
+                .with_progress(move |done, total| sent.lock().unwrap().push((done, total)));
+            let downloaded = crate::transport::client::blob_download_many(
+                &urls,
+                &node,
+                &manifest,
+                crate::transport::client::TlsVerify::Standard,
+                None,
+                &mut control,
+            )
+            .await
+            .unwrap();
+            assert_eq!(downloaded, data);
+            let progress = progress.lock().unwrap();
+            assert_eq!(
+                progress.last().copied(),
+                Some((manifest.pieces.len(), manifest.pieces.len()))
+            );
+        };
+
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(server_a, server_b, client);
+        })
+        .await
+        .expect("blob resume test timed out");
+        std::fs::remove_dir_all(&base_a).ok();
+        std::fs::remove_dir_all(&base_b).ok();
+    }
+
+    #[tokio::test]
+    async fn blob_download_can_be_cancelled() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (base, config) = blob_test_config("blob-cancel");
+        let data = b"cancel this transfer";
+        let (manifest, pieces) = crate::blob::split_blob(data, 4).unwrap();
+        for (index, piece) in pieces.iter().enumerate() {
+            config
+                .pool
+                .put_blob_piece_by_hash(&manifest.pieces[index], piece)
+                .unwrap();
+        }
+        config.pool.put_blob_manifest(&manifest).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let node = crate::fixtures::mk_node();
+        let urls = vec![format!("ws://{addr}")];
+        let server = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ = do_ws_session(Box::new(stream), addr, Arc::clone(&config)).await;
+        };
+        let client = async {
+            let cancel = std::sync::Arc::new(AtomicBool::new(false));
+            let flag = std::sync::Arc::clone(&cancel);
+            let mut control = crate::transport::client::BlobTransferControl::new(cancel)
+                .with_progress(move |done, _| {
+                    if done >= 1 {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                });
+            let error = crate::transport::client::blob_download_many(
+                &urls,
+                &node,
+                &manifest,
+                crate::transport::client::TlsVerify::Standard,
+                None,
+                &mut control,
+            )
+            .await
+            .expect_err("download should be cancelled");
+            assert!(error.to_string().contains("cancelled"));
+        };
+
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(server, client);
+        })
+        .await
+        .expect("blob cancel test timed out");
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn ws_config_caps_messages_and_frames() {
+        let config = ws_config();
+        assert_eq!(config.max_message_size, Some(MAX_REQUEST_BYTES));
+        assert_eq!(config.max_frame_size, Some(MAX_REQUEST_BYTES));
+        assert!(
+            MAX_REQUEST_BYTES
+                < WebSocketConfig::default()
+                    .max_message_size
+                    .expect("tungstenite default message cap")
+        );
+    }
 }

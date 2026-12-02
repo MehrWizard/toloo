@@ -184,6 +184,18 @@ Each piece is a self-contained storage unit:
 - Served independently via `blob.fetch` by piece hash
 - A node MAY store a subset of pieces (partial seeding)
 
+Nodes SHOULD also persist the blob manifest (blob hash, size, piece size,
+ordered piece hashes) so a blob-hash `blob.fetch` can return its piece
+list without depending on a local `room.blob` event. For private blobs the
+manifest is still safe to store: it contains only hashes and sizes, not
+plaintext.
+
+Uploads are accepted only as signed `blob.push` frames
+([10#blob-upload]). Before writing, the receiver verifies the uploader's
+signature, the manifest, the requested index, the piece length, and the
+piece hash. Implementations MAY enforce per-piece, per-blob, per-identity,
+or total-storage quotas, and MAY disable uploads entirely.
+
 ### 11.7.2. Seeding Modes
 
 | Mode | Behavior |
@@ -193,7 +205,7 @@ Each piece is a self-contained storage unit:
 | No blob storage | Stores no pieces, returns `not_found` for all `blob.fetch` |
 
 Nodes track which piece hashes they have locally. When responding to
-`blob.fetch` for a blob hash, the node returns only the pieces it has.
+`blob.fetch` for a blob hash, the node lists only the pieces it has.
 
 ### 11.7.3. Piece Deduplication
 

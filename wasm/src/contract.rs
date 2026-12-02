@@ -1,7 +1,8 @@
 //! JSON contract shared by the wasm bindings and their tests.
 //!
-//! All inputs and outputs are JSON strings so the JS side never has to deal
-//! with pointers, slices, or wasm memory lifetimes.
+//! Most inputs and outputs are JSON strings so the JS side never has to deal
+//! with pointers or wasm memory lifetimes. Blob helpers additionally accept
+//! and return byte arrays (`Uint8Array`).
 
 use std::sync::OnceLock;
 
@@ -10,14 +11,15 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use toloo_core::avatar::AvatarSpec;
 use toloo_core::base64url;
+use toloo_core::blob as core_blob;
 use toloo_core::canonical::canonical_value;
 use toloo_core::crypto::{
     ed25519_generate, ed25519_pub_from_seed, sha256, x25519_generate, x25519_pub_from_seed,
 };
 use toloo_core::discovery;
 use toloo_core::envelope::{
-    depth, envelope_to_json_string, innermost, make_envelope, parse_envelope, sign_envelope,
-    verify_chain, verify_chains_batch, wrap_commit as wrap_commit_envelope,
+    depth, envelope_to_json_string, innermost, make_envelope, parse_envelope, parse_envelope_bytes,
+    sign_envelope, verify_chain, verify_chains_batch, wrap_commit as wrap_commit_envelope,
     wrap_private_ack as wrap_private_ack_envelope, DatumBodyExtra,
 };
 use toloo_core::events::{self, BlobManifest};
@@ -395,6 +397,100 @@ pub fn make_room_blob(
     )?))
 }
 
+/// Encrypt a blob piece-by-piece, returning the manifest, key, and pieces.
+pub fn encrypt_blob(data: &[u8], piece_size: u32) -> Result<String> {
+    let piece_size = usize::try_from(piece_size).context("piece_size too large")?;
+    let key = core_blob::generate_blob_key();
+    let (manifest, pieces) = core_blob::encrypt_blob(data, &key, piece_size)?;
+    let pieces: Vec<String> = pieces
+        .iter()
+        .map(|piece| base64url::encode(piece))
+        .collect();
+    Ok(json!({
+        "manifest": manifest,
+        "pieces": pieces,
+        "key": base64url::encode(&key),
+        "plainSize": data.len(),
+    })
+    .to_string())
+}
+
+/// Verify and decrypt a contiguous encrypted blob.
+pub fn decrypt_blob(
+    manifest_json: &str,
+    encrypted: &[u8],
+    key_base64url: &str,
+    plain_size: u64,
+) -> Result<Vec<u8>> {
+    let manifest: BlobManifest =
+        serde_json::from_str(manifest_json).context("invalid blob manifest JSON")?;
+    let key: [u8; 32] = base64url::decode(key_base64url)
+        .context("invalid blob key base64url")?
+        .try_into()
+        .map_err(|_| anyhow!("blob key must be 32 bytes"))?;
+    let plain_size = usize::try_from(plain_size).context("blob plain size too large")?;
+    core_blob::decrypt_blob_bytes(&manifest, encrypted, &key, plain_size)
+}
+
+/// Split a blob, returning its manifest and base64url piece payloads.
+pub fn split_blob(data: &[u8], piece_size: u32) -> Result<String> {
+    let piece_size = usize::try_from(piece_size).context("piece_size too large")?;
+    let (manifest, pieces) = core_blob::split_blob(data, piece_size)?;
+    let pieces: Vec<String> = pieces
+        .iter()
+        .map(|piece| base64url::encode(piece))
+        .collect();
+    Ok(json!({ "manifest": manifest, "pieces": pieces }).to_string())
+}
+
+/// Verify and reassemble a blob from a manifest and base64url pieces.
+pub fn assemble_blob(manifest_json: &str, pieces_json: &str) -> Result<Vec<u8>> {
+    let manifest: BlobManifest =
+        serde_json::from_str(manifest_json).context("invalid blob manifest JSON")?;
+    let pieces: Vec<String> =
+        serde_json::from_str(pieces_json).context("pieces must be a JSON string array")?;
+    let pieces = pieces
+        .iter()
+        .map(|piece| base64url::decode(piece).context("invalid base64url blob piece"))
+        .collect::<Result<Vec<_>>>()?;
+    core_blob::assemble_blob(&manifest, &pieces)
+}
+
+/// Build a signed `blob.push` upload envelope.
+pub fn make_blob_push(
+    identity_json: &str,
+    manifest_json: &str,
+    piece_index: u32,
+) -> Result<String> {
+    let node = parse_identity(identity_json)?;
+    let manifest: BlobManifest =
+        serde_json::from_str(manifest_json).context("invalid blob manifest JSON")?;
+    Ok(envelope_to_json_string(&core_blob::make_blob_push(
+        &node,
+        &manifest,
+        piece_index,
+    )?))
+}
+
+/// Encode a signed binary upload frame for one piece.
+pub fn encode_blob_push_frame(
+    envelope_json: &str,
+    piece_hash: &str,
+    data: &[u8],
+) -> Result<Vec<u8>> {
+    core_blob::encode_blob_push_frame(envelope_json, piece_hash, data)
+}
+
+/// Decode a downloaded binary piece frame into JSON (`hash`, base64url data).
+pub fn decode_blob_piece_frame(frame: &[u8]) -> Result<String> {
+    let (hash, data) = core_blob::decode_piece_frame(frame)?;
+    Ok(json!({
+        "hash": toloo_core::hex::encode(hash),
+        "data": base64url::encode(data),
+    })
+    .to_string())
+}
+
 pub fn make_private_message(
     identity_json: &str,
     to: &str,
@@ -493,8 +589,8 @@ pub fn wrap_private_ack(envelope_json: &str, identity_json: &str) -> Result<Stri
 }
 
 fn parse_envelope_json(json_str: &str) -> Result<Envelope> {
-    let value: Value = serde_json::from_str(json_str).context("invalid envelope JSON")?;
-    parse_envelope(value)
+    let mut bytes = json_str.as_bytes().to_vec();
+    parse_envelope_bytes(&mut bytes).context("invalid envelope JSON")
 }
 
 /// Verify an envelope chain.
@@ -688,14 +784,41 @@ impl CachedPrivate {
         Ok(envelope_to_json_string(&result?))
     }
 
-    /// Verify and decrypt a private.message envelope.
+    /// Build a private.blob manifest using the cached pair key.
+    pub fn make_blob(
+        &mut self,
+        identity_json: &str,
+        to: &str,
+        to_enc_pub: &str,
+        manifest_json: &str,
+        blob_key_base64url: &str,
+        plain_size: u64,
+        mime: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<String> {
+        let node = parse_identity(identity_json)?;
+        let manifest: BlobManifest =
+            serde_json::from_str(manifest_json).context("invalid blob manifest JSON")?;
+        let key: [u8; 32] = base64url::decode(blob_key_base64url)
+            .context("invalid blob key base64url")?
+            .try_into()
+            .map_err(|_| anyhow!("blob key must be 32 bytes"))?;
+        let mut pair_key = self.cache.pair_key(&node.enc.priv_key, to_enc_pub)?;
+        let result = events::make_private_blob_with_pair_key(
+            &node, to, to_enc_pub, &pair_key, &manifest, &key, plain_size, mime, name,
+        );
+        pair_key.fill(0);
+        Ok(envelope_to_json_string(&result?))
+    }
+
+    /// Verify and decrypt a private.message or private.blob envelope.
     pub fn open_message(&mut self, envelope_json: &str, identity_json: &str) -> Result<String> {
         let envelope = parse_envelope_json(envelope_json)?;
         verify_chain(&envelope)?;
         let node = parse_identity(identity_json)?;
         let inner = innermost(&envelope);
-        if inner.d.t != "private.message" {
-            bail!("envelope is not a private.message");
+        if inner.d.t != "private.message" && inner.d.t != "private.blob" {
+            bail!("envelope is not a private message");
         }
         let cipher = cipher_from_value(
             inner
@@ -710,8 +833,7 @@ impl CachedPrivate {
         Ok(result?.to_string())
     }
 
-    /// Verify and decrypt a private.message this node sent, using the
-    /// recipient's encryption public key.
+    /// Verify and decrypt a private.message/private.blob this node sent.
     pub fn open_sent_message(
         &mut self,
         envelope_json: &str,
@@ -722,8 +844,8 @@ impl CachedPrivate {
         verify_chain(&envelope)?;
         let node = parse_identity(identity_json)?;
         let inner = innermost(&envelope);
-        if inner.d.t != "private.message" {
-            bail!("envelope is not a private.message");
+        if inner.d.t != "private.message" && inner.d.t != "private.blob" {
+            bail!("envelope is not a private message");
         }
         let cipher = cipher_from_value(
             inner
@@ -810,14 +932,11 @@ pub fn request_system_fetch(identity_json: &str, datum_ids_json: &str) -> Result
     make_request_envelope(identity_json, "system.fetch", json!({ "datum_ids": ids }))
 }
 
-pub fn request_blob_fetch(
-    identity_json: &str,
-    blob_id: &str,
-    piece_index: Option<u64>,
-) -> Result<String> {
-    let mut content = json!({ "blob_id": blob_id });
-    insert_opt_u64(&mut content, "piece_index", piece_index);
-    make_request_envelope(identity_json, "blob.fetch", content)
+pub fn request_blob_fetch(identity_json: &str, hash: &str) -> Result<String> {
+    let node = parse_identity(identity_json)?;
+    Ok(envelope_to_json_string(&core_blob::make_blob_fetch(
+        &node, hash,
+    )?))
 }
 
 pub fn request_room_summary(identity_json: &str, rooms_json: &str) -> Result<String> {
@@ -1137,9 +1256,79 @@ mod tests {
         let info: Value = serde_json::from_str(&envelope_info(&exchange).unwrap()).unwrap();
         assert_eq!(info["type"], "pool.exchange");
 
-        let blob = request_blob_fetch(&identity, "blob-id", Some(2)).unwrap();
+        let blob = request_blob_fetch(&identity, &"a".repeat(64)).unwrap();
         let info: Value = serde_json::from_str(&envelope_info(&blob).unwrap()).unwrap();
         assert_eq!(info["type"], "blob.fetch");
+    }
+
+    #[test]
+    fn blob_split_join_and_upload_frame_round_trip() {
+        let identity = generate_identity().unwrap();
+        let data = b"hello blob";
+        let split: Value = serde_json::from_str(&split_blob(data, 4).unwrap()).unwrap();
+        let manifest = split["manifest"].to_string();
+        let pieces = split["pieces"].to_string();
+        assert_eq!(split["manifest"]["pieces"].as_array().unwrap().len(), 3);
+        assert_eq!(assemble_blob(&manifest, &pieces).unwrap(), data.as_slice());
+
+        let first = base64url::decode(split["pieces"][0].as_str().unwrap()).unwrap();
+        let push = make_blob_push(&identity, &manifest, 0).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&envelope_info(&push).unwrap()).unwrap()["type"],
+            "blob.push"
+        );
+        let piece_hash = split["manifest"]["pieces"][0].as_str().unwrap();
+        let frame = encode_blob_push_frame(&push, piece_hash, &first).unwrap();
+        let (meta, hash, decoded) = core_blob::decode_blob_push_frame(&frame).unwrap();
+        assert_eq!(meta, push);
+        assert_eq!(toloo_core::hex::encode(hash), piece_hash);
+        assert_eq!(decoded, first.as_slice());
+
+        let piece_frame = core_blob::encode_piece_frame(piece_hash, &first).unwrap();
+        let decoded: Value =
+            serde_json::from_str(&decode_blob_piece_frame(&piece_frame).unwrap()).unwrap();
+        assert_eq!(decoded["hash"], piece_hash);
+        assert_eq!(
+            base64url::decode(decoded["data"].as_str().unwrap()).unwrap(),
+            first
+        );
+
+        let encrypted: Value = serde_json::from_str(&encrypt_blob(data, 4).unwrap()).unwrap();
+        let encrypted_bytes = encrypted["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|piece| base64url::decode(piece.as_str().unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            decrypt_blob(
+                &encrypted["manifest"].to_string(),
+                &encrypted_bytes,
+                encrypted["key"].as_str().unwrap(),
+                encrypted["plainSize"].as_u64().unwrap(),
+            )
+            .unwrap(),
+            data.as_slice()
+        );
+
+        let recipient = generate_identity().unwrap();
+        let recipient_id: Value = serde_json::from_str(&recipient).unwrap();
+        let mut cache = CachedPrivate::new(4);
+        let private_blob = cache
+            .make_blob(
+                &identity,
+                recipient_id["sigPub"].as_str().unwrap(),
+                recipient_id["encPub"].as_str().unwrap(),
+                &encrypted["manifest"].to_string(),
+                encrypted["key"].as_str().unwrap(),
+                data.len() as u64,
+                Some("text/plain"),
+                Some("blob.txt"),
+            )
+            .unwrap();
+        let private_info: Value =
+            serde_json::from_str(&envelope_info(&private_blob).unwrap()).unwrap();
+        assert_eq!(private_info["type"], "private.blob");
     }
 
     #[test]

@@ -896,20 +896,51 @@ piece_7: bytes[1835008..2097151] → SHA-256 = "hhh888..."
 blob_hash = SHA-256(piece_0 || piece_1 || ... || piece_7) = "a1b2c3...a1b2"
 ```
 
-**Step 2: Alice sends each piece as a binary frame**
+**Step 2: Alice sends each piece as a signed upload frame**
 
-Each piece is sent as a binary frame (type `0x01`) prefixed with that
-piece's own 32-byte SHA-256 hash:
+The manifest is:
+
+```json
+{
+  "hash": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+  "size": 2097152,
+  "piece_size": 262144,
+  "pieces": ["aaa111...", "bbb222...", "...", "hhh888..."]
+}
+```
+
+For each piece Alice signs a `blob.push` envelope and sends one `0x02`
+frame. For piece 0:
+
+```json
+{
+  "d": {
+    "n": "ALICE_SIG",
+    "v": "0.2",
+    "t": "blob.push",
+    "ts": 1710001200000,
+    "c": {
+      "manifest": { "hash": "a1b2...", "size": 2097152,
+                    "piece_size": 262144, "pieces": ["aaa111...", "..."] },
+      "piece_index": 0
+    }
+  },
+  "p": "ALICE_SIGNATURE"
+}
+```
 
 ```
-→ binary frame: 0x01 || aaa111...(32 bytes) || piece_0_data(262144 bytes)
-→ binary frame: 0x01 || bbb222...(32 bytes) || piece_1_data(262144 bytes)
+→ 0x02 || u32be(meta_len) || <the signed envelope above> ||
+  0x01 || aaa111...(32 bytes) || piece_0_data
+→ 0x02 || u32be(meta_len) || <signed envelope, piece_index=1> ||
+  0x01 || bbb222...(32 bytes) || piece_1_data
 ...
-→ binary frame: 0x01 || hhh888...(32 bytes) || piece_7_data(262144 bytes)
 ```
 
-The peer verifies each piece independently:
-`SHA-256(piece_data) == piece_hash`.
+Pieces may be sent in any order. The peer verifies the envelope signature,
+the manifest, the piece index, the piece length, and
+`SHA-256(piece_data) == piece_hash`, then acknowledges each frame with
+`{"ok":true,...}`. It stores the piece by hash and records the manifest.
 
 **Step 3: Alice creates room.blob metadata event**
 
@@ -977,18 +1008,32 @@ The peer verifies each piece independently:
 }
 ```
 
-**Step 2: Node responds with binary frames (one per piece)**
+**Step 2: Node responds with the locally available piece list**
+
+```json
+{
+  "hash": "a1b2c3...",
+  "pieces": [
+    {"index": 0, "hash": "aaa111...", "size": 262144},
+    {"index": 1, "hash": "bbb222...", "size": 262144},
+    ...
+  ]
+}
+```
+
+A partial seeder lists only the pieces it has. Bob requests each missing
+piece by piece hash:
+
+```json
+{"d": {"n": "BOB_SIG", "v": "0.2", "t": "blob.fetch", "ts": ...,
+       "c": {"hash": "aaa111..."}}, "p": "BOB_SIGNATURE"}
+```
+
+The node responds with one binary frame:
 
 ```
 ← binary frame: 0x01 || aaa111...(32 bytes) || piece_0_data
-← binary frame: 0x01 || bbb222...(32 bytes) || piece_1_data
-...
-← binary frame: 0x01 || hhh888...(32 bytes) || piece_7_data
 ```
-
-A partial seeder returns only the pieces it has. Bob checks which
-pieces are missing by comparing received piece hashes against the
-`pieces[]` array from the `room.blob` envelope.
 
 **Step 3: Bob verifies each piece**
 

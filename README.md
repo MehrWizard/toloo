@@ -72,8 +72,10 @@ core/           Portable protocol core — no I/O, native + wasm
 
 lib/            Native stateful runtime — depends on toloo-core
   src/
-    pool.rs           Append-only event log + in-memory indexes; membership
-                        reconstruction; TOFU pins, blocklist, blobs, pruning
+    pool.rs           Append-only event log + in-memory indexes (including
+                        per-room pending events); membership reconstruction;
+                        TOFU pins, blocklist, hash-keyed blob pieces/manifests,
+                        pruning; batched fsync
     transport/
       server.rs       WebSocket + HTTP accept loops (tokio LocalSet); plain
                         and TLS endpoints
@@ -82,8 +84,8 @@ lib/            Native stateful runtime — depends on toloo-core
     requests/
       handlers.rs     All nine endpoint handlers: events.sync, room.sync,
                         room.compare, pool.exchange, node.peers, node.rooms,
-                        system.fetch, blob.fetch, room.summary;
-                        room authority + auto-commit
+                        system.fetch, blob.fetch, room.summary; signed
+                        blob.push upload frames; room authority + auto-commit
     trust.rs          TOFU trust levels, side attestations
     keystore.rs       Argon2id + AEAD encrypted-at-rest key wrapping
   tests/
@@ -165,7 +167,7 @@ toloo-core  ←  toloo-lib  ←  toloo-cli
   current.
 - **Releases are `v0.1.N` tags.** Pushing a tag runs
   `.github/workflows/release.yml`; every release asset name includes the
-  version (for example `toloo-app-0.1.12-linux-x86_64`).
+  version (for example `toloo-app-0.1.13-linux-x86_64`).
 
 ---
 
@@ -184,7 +186,7 @@ the same process.
 | Windows x86_64 | Windows 10 | `toloo-app.exe` |
 | macOS arm64 | macOS 11+ | Slint winit backend |
 | Android | **API 26 / Android 8.0+** | Rust + Slint + Skia/OpenGL ES; arm64-v8a and armeabi-v7a; experimental support |
-| iOS | not yet shipped | Slint iOS support is version-dependent; verify before planning |
+| iOS | excluded from builds/tests | Requires an Apple Developer Program membership and a verified Slint iOS backend; see [Mobile](#mobile) |
 
 Android 7 / API 24–25 devices are not supported by the Slint backend; they
 require a separate native-UI path.
@@ -229,12 +231,15 @@ cargo install wasm-bindgen-cli --version 0.2.126 --locked
 
 cargo test -p toloo-wasm --target wasm32-unknown-unknown   # wasm test suite (Node)
 ./wasm/build.sh                                      # → wasm/pkg/ (JS + .d.ts + .wasm)
+./wasm/bench-simd.mjs                                # scalar vs +simd128 envelope ops
 ```
 
 `toloo-wasm` has no native I/O or TLS: the browser remains a client, and AWS-LC
 is native-only, so wasm uses the dalek/RustCrypto path. WebAssembly is loaded
 from the generated `pkg/` by the web UI; hand-written protocol JavaScript is
-retired.
+retired. The SIMD comparison builds both packages and measures the shared
+parser; the default production package stays scalar unless built with
+`--features simd` and `-C target-feature=+simd128`.
 
 Web client (`web/`):
 
@@ -331,6 +336,9 @@ cargo run -p toloo-cli -- keygen
 # Start a relay (default: all interfaces, port 17700)
 cargo run -p toloo-cli -- relay
 
+# Relay durability: appends flush per batch, fdatasync at most every 1s/4MiB
+cargo run -p toloo-cli -- relay --fsync-interval-ms 1000 --fsync-batch-bytes 4194304
+
 # Create a room and print its toloo:// invite URI
 cargo run -p toloo-cli -- create-room --name "My Room"
 
@@ -342,6 +350,9 @@ cargo run -p toloo-cli -- send --room <pub> --relay <ws-url>
 
 # Fetch and display messages; optionally save to .toloo bundle
 cargo run -p toloo-cli -- sync --relay <ws-url> --room <pub>
+
+# Route any client command through a SOCKS5 proxy
+cargo run -p toloo-cli -- --socks5 127.0.0.1:1080 sync <ws-url> <room>
 
 # Print deterministic test vectors for cross-implementation validation
 cargo run -p toloo-cli -- vectors
@@ -365,9 +376,16 @@ targets in parallel and creates a GitHub Release:
 | `build-cli (cli-macos-x86_64)` | macos-latest | macOS binary (x86_64) |
 | `build-cli (cli-macos-aarch64)` | macos-latest | macOS binary (Apple Silicon) |
 
+`.github/workflows/core.yml` runs native and wasm tests, the web unit suite,
+and the two-browser E2E flow against a local relay before producing the web
+bundle artifact.
+
 Android APKs are built by the release workflow and the `App` CI workflow
-(API 26+, arm64 and armv7) and are currently experimental. All release assets
-include the Toloo version in their file name. Release notes contain a
+(API 26+, arm64 and armv7) and are currently experimental. Tagged releases also
+build a signed AAB; if `PLAY_SERVICE_ACCOUNT_JSON` is configured it is uploaded
+to the Play internal track, otherwise the AAB is attached to the GitHub
+release. All release assets include the Toloo version in their file name.
+Release notes contain a
 two-column Binaries table with direct download links and a changelog of every
 commit between the previous `v*` tag and the new tag.
 
@@ -383,7 +401,7 @@ with a live static HTML dashboard. Full details in [`THROUGHPUT_AUDIT.md`](./THR
 # Run benchmarks locally (5 minutes, 20 iterations)
 cargo bench -p toloo-bench --bench canonical_bench
 
-# Cross-protocol benchmarks (Signal, Matrix, Nostr)
+# Cross-protocol benchmarks (IRC, XMPP, Signal, Matrix, Nostr, MLS)
 cargo bench -p toloo-bench --features protocols --bench protocols
 ```
 
@@ -421,7 +439,7 @@ AWS-LC Ed25519 signing also cut event-build cost roughly in half. GitHub-runner
 variance is significant between runs (absolute numbers can move 20–50%), so use
 same-run ratios; the dashboard keeps the per-commit history.
 
-### Cross-protocol benchmarks (Signal, Matrix, Nostr)
+### Cross-protocol benchmarks (IRC, XMPP, Signal, Matrix, Nostr, MLS)
 
 `bench/` is a benchmark-only crate `toloo-bench` (not published; heavy deps sit
 behind the non-default `protocols` feature). It measures the same ~2 KB message
@@ -429,18 +447,20 @@ against real protocol implementations:
 
 | Protocol | Library | Operations |
 |---|---|---|
+| IRC | `irc-proto` 1.1 | PRIVMSG line build/serialize/parse (no per-message crypto) |
+| XMPP | `minidom` 0.19 | message stanza build/serialize/parse (no per-message crypto) |
 | Signal | `libsignal-protocol-syft` 0.85.3-beta.5 (X3DH, Double Ratchet, Kyber) | protobuf parse, ratchet encrypt/decrypt, session setup |
 | Matrix | `ruma-signatures` 0.22 (canonical JSON + ed25519), `vodozemac` 0.11 (Olm) | canonical encode/parse, sign/verify, Olm encrypt/decrypt/session setup |
 | Nostr | `nostr` 0.45 (secp256k1 Schnorr, NIP-44 v2) | event build/parse/verify, NIP-44 encrypt/decrypt |
-| Toloo | `toloo-lib` | private-message v2 encrypt/decrypt (static-static X25519 via `aws-lc-rs` with dalek fallback, cached pair key + per-message salt) |
+| MLS | `openmls` 0.9 + `sew-mls-crypto` 0.10 | add-member commit creation and staged-commit merge |
+| Toloo | `toloo-lib` | private-message v2, event build, commit wrap/verify (static-static X25519 via `aws-lc-rs` with dalek fallback) |
 
-Measured rows feed the dashboard's latency cards and a 1:1 private-message card;
-rows tagged `est` remain reference estimates. Key generation and session setup
-are untimed (`iter_batched`); Signal/Olm decrypt figures are steady-state ratchet
-operations, while Toloo/Nostr use a cached pairwise conversation key. The 1:1
-card shows a first-message line combining pair/session setup with responder
-processing, so setup amortization is visible. Cross-protocol numbers run on
-Linux x86 only.
+Measured IRC/XMPP rows replace their reference estimates wherever those
+operations exist. OpenMLS feeds a Room Commit card against Toloo's depth-2
+commit wrap and chain verification. Key generation and session/group setup are
+untimed (`iter_batched`); Signal/Olm decrypt figures are steady-state ratchet
+operations, while Toloo/Nostr use cached pairwise keys. Cross-protocol numbers
+run on Linux x86 only.
 
 Toloo private messages use a v2 payload: sender X25519 public key, a random
 32-byte per-message salt, and the ciphertext. The pair key is one X25519
@@ -485,7 +505,10 @@ Slint event-loop thread.
 
 The native engine can later host a relay in-process; the browser client cannot.
 A browser node connects to an external relay, while the Toloo app can use
-native transports, self-signed TLS pinning, and OS storage.
+native transports, self-signed TLS pinning, and OS storage. The app supports
+room file attachments and encrypted DM attachments up to 16 MiB using the
+shared blob transfer path; transfers report progress, can be cancelled, and
+downloads keep fetched pieces while falling back across relays.
 
 ### Browser (wasm)
 
@@ -496,7 +519,12 @@ transport and IndexedDB persistence, and keeps all signing, verification,
 private-message, membership, and room-rule logic in wasm. A browser cannot host
 a network relay, so this mode connects to an external relay and remains a pure
 client; rooms whose key lives in the browser are committed by that tab while it
-is open.
+is open. Production builds register a generated service worker that precaches
+the shell (including wasm and icons), so the client and local IndexedDB data
+still open when the network is unavailable. Room and encrypted DM file
+attachments use the same blob transfer endpoints and wasm crypto as the native
+client; downloads verify every piece before saving, with progress/cancel and
+cross-relay piece fallback.
 
 ```
 ┌────────────────────┐       wss:// or https://      ┌──────────────┐
@@ -515,8 +543,10 @@ and `wss://` relay endpoints; an `http://` page accepts only `http://` and
 self-signed relay certificates and certificate fingerprints are for the native
 client (and future pinned WebTransport), not for browser `wss://`. Browsers do
 allow `https/wss` from an `http` page, but the web client ignores them to keep
-one strict scheme pairing per origin. Enforce the pairing in the SolidJS
-transport and match it with CSP (`connect-src`).
+one strict scheme pairing per origin. The SolidJS transport enforces it, and
+production builds inject a matching CSP `connect-src`; HTTP/LAN deployments
+explicitly opt into the insecure policy at build time. See
+[`web/README.md`](web/README.md#deployment-csp).
 
 ---
 
@@ -532,8 +562,9 @@ A relay can expose any combination of these endpoints (configured at startup):
 | `https` | Yes | HTTP POST + TLS |
 
 Transport confidentiality comes from TLS on `wss`/`https` (self-signed certs
-with TOFU pinning are supported). Connections MAY be routed through a SOCKS5
-proxy (client-side configuration; no protocol support required).
+with TOFU pinning are supported). Native clients and the CLI can route
+connections through a no-auth SOCKS5 proxy via client-side `CONNECT`; the CLI
+uses `--socks5`, and the app stores the setting in its encrypted config.
 
 ---
 
@@ -593,5 +624,25 @@ the `App` GitHub workflow (`.github/workflows/native.yml`) with Gradle +
 cargo-ndk for arm64 and armv7. Slint requires Android API 26+, so API 24–25
 devices are out of scope for this UI. Android builds are tested on physical
 Android 8+ devices as part of release validation but remain experimental
-overall. iOS is not shipped; Slint iOS support is version-dependent and
-requires a macOS/Xcode build.
+overall.
+
+Automated Android coverage runs on GitHub-hosted API 26 and current-API
+x86_64 emulators: install/launch, screenshots/logcat, APK size, RSS samples,
+and a relay-service process-death test. The relay host itself runs in a
+separate `:relay` foreground-service process. It keeps an Android
+Keystore-encrypted copy of the node/room config, waits while the UI is bound,
+and reopens the pool when the UI process dies; the UI reclaims the pool on
+relaunch. A cross-process lock prevents concurrent pool writers.
+
+Emulators use SwiftShader and shared runners, so GPU-driver behavior, OEM
+background-process killing, representative RSS/thermal/benchmark numbers, and
+multi-hour soak results still require physical hardware. External device
+clouds are optional manual supplements, not CI or benchmark infrastructure.
+
+iOS is excluded from builds and tests until an Apple Developer Program
+membership exists. A free Apple ID only supports development signing (3
+devices, 3 apps per device, 10 App IDs, profiles expiring after 7 days) and
+cannot produce Ad Hoc, TestFlight, or App Store builds. Simulator builds need
+no paid account and can run on GitHub-hosted macOS runners once an iOS target
+and a verified Slint iOS backend exist; real-device test farms additionally
+need a signed IPA.

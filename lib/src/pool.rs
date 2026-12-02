@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hasher;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use dashmap::DashMap;
@@ -38,10 +38,17 @@ type InternedStr = Arc<str>;
 /// iteration order matches `cmp_committed_first` exactly.
 type ChannelKey = (u8, u64, u64, InternedStr, usize);
 
-use anyhow::{anyhow, Context, Result};
+/// Sort key for uncommitted room events: (ts, id, slot).
+type PendingKey = (u64, InternedStr, usize);
 
+use anyhow::{anyhow, bail, Context, Result};
+
+use crate::blob::normalize_hash_hex;
 use crate::canonical::{canonical, canonical_envelope_bytes_direct};
+use crate::crypto::sha256;
 use crate::envelope::{depth, innermost};
+use crate::events::BlobManifest;
+use crate::hex;
 use crate::ids::{channel_of, datum_id, datum_id_from_bytes};
 use crate::rules::RuleSet;
 use crate::types::Envelope;
@@ -49,6 +56,14 @@ use crate::types::Envelope;
 /// Number of lock shards for concurrent access.
 /// 16 provides good contention reduction for typical workloads.
 const NUM_SHARDS: usize = 16;
+
+/// Write `data` and replace `path` atomically (tmp + rename).
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
 
 /// Configuration for tiered storage and retention policies.
 ///
@@ -77,6 +92,15 @@ pub struct PoolConfig {
     pub retention_public_days: u64,
     pub retention_personal_days: u64,
     pub retention_private_days: u64,
+
+    /// Maximum time between durability syncs. Writes are flushed to the OS on
+    /// every append and `fdatasync`'d at this interval. Default: 1000 ms.
+    /// Set to 0 to disable timed syncs.
+    pub fsync_interval_ms: u64,
+
+    /// Sync after this many unsynced bytes. Default: 4 MiB.
+    /// Set to 0 to disable size-triggered syncs.
+    pub fsync_batch_bytes: usize,
 }
 
 impl Default for PoolConfig {
@@ -91,6 +115,8 @@ impl Default for PoolConfig {
             retention_personal_days: 90,
             // Private/invite-only rooms: 30 days default
             retention_private_days: 30,
+            fsync_interval_ms: 1_000,
+            fsync_batch_bytes: 4 * 1024 * 1024,
         }
     }
 }
@@ -130,6 +156,8 @@ struct Shard {
     events: RwLock<Vec<Option<Arc<PoolEntry>>>>,
     /// Number of `Some` slots in `events` (avoids O(n) counting on spill checks).
     live: AtomicUsize,
+    /// Mutation counter used by clients to invalidate room caches.
+    version: AtomicU64,
     /// id -> index in events vec (lock-free reads)
     by_id: DashMap<InternedStr, usize>,
     /// (room, channel) -> list of event indices (for get_room_channel) (lock-free reads)
@@ -138,6 +166,8 @@ struct Shard {
     /// room -> (tc -> event index) for get_wanted / latest_tc. The outer map
     /// allows borrowed `&str` room lookups (no per-query key allocation).
     by_room_tc: DashMap<InternedStr, BTreeMap<(u64, u64, InternedStr), usize>>,
+    /// room -> uncommitted events ordered by (ts, id, slot) for get_pending.
+    by_room_pending: DashMap<InternedStr, BTreeSet<PendingKey>>,
     /// (author, room, tc) -> event index (for author-specific queries) (ordered, needs RwLock for writes)
     /// Uses `InternedStr` for author and room keys to share allocation.
     by_author_room_tc: RwLock<BTreeMap<(InternedStr, InternedStr, u64), usize>>,
@@ -146,7 +176,7 @@ struct Shard {
     /// Mutex for synchronizing write operations that modify multiple indexes atomically
     write_mutex: Mutex<()>,
     // In-memory mirror of blob pieces is removed — blob pieces are on-disk only.
-    // Use get_blob_piece / put_blob_piece which read/write files directly.
+    // Use get_blob_piece_by_hash / put_blob_piece_by_hash for direct file I/O.
 }
 
 impl Default for Shard {
@@ -154,9 +184,11 @@ impl Default for Shard {
         Self {
             events: RwLock::new(Vec::new()),
             live: AtomicUsize::new(0),
+            version: AtomicU64::new(0),
             by_id: DashMap::new(),
             by_room_channel: DashMap::new(),
             by_room_tc: DashMap::new(),
+            by_room_pending: DashMap::new(),
             by_author_room_tc: RwLock::new(BTreeMap::new()),
             meta: RwLock::new(MetaState::default()),
             write_mutex: Mutex::new(()),
@@ -281,6 +313,8 @@ struct Persist {
     config: PoolConfig,
     /// File lock for cold storage spill operations (prevents concurrent spills)
     spill_lock: Mutex<()>,
+    /// Serializes blob piece/manifest writes and atomic renames.
+    blob_lock: Mutex<()>,
     /// Channel to the writer thread that owns the hot-log file handle.
     writer_tx: std::sync::mpsc::Sender<PersistCmd>,
 }
@@ -300,31 +334,80 @@ fn run_persist_worker(
     rx: std::sync::mpsc::Receiver<PersistCmd>,
     events_path: PathBuf,
     cold_path: PathBuf,
+    fsync_interval_ms: u64,
+    fsync_batch_bytes: usize,
 ) {
     let mut writer: Option<BufWriter<std::fs::File>> = None;
+    let interval =
+        (fsync_interval_ms > 0).then(|| std::time::Duration::from_millis(fsync_interval_ms));
+    let poll = interval.map(|interval| {
+        interval
+            .min(std::time::Duration::from_millis(250))
+            .max(std::time::Duration::from_millis(50))
+    });
+    let mut unsynced_bytes = 0usize;
+    let mut last_sync = std::time::Instant::now();
 
-    while let Ok(cmd) = rx.recv() {
+    loop {
+        let cmd = match poll {
+            Some(poll) => match rx.recv_timeout(poll) {
+                Ok(cmd) => Some(cmd),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(interval) = interval {
+                        if last_sync.elapsed() >= interval {
+                            if let Err(error) =
+                                sync_log_writer(&mut writer, &mut unsynced_bytes, &mut last_sync)
+                            {
+                                eprintln!("[toloo] persist sync failed: {error:#}");
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
+            },
+            None => rx.recv().ok(),
+        };
+        let Some(cmd) = cmd else {
+            break;
+        };
+
         match cmd {
             PersistCmd::Append(lines) => {
-                let result = (|| -> Result<()> {
+                let result = (|| -> Result<usize> {
                     ensure_log_writer(&mut writer, &events_path)?;
                     let w = writer.as_mut().expect("writer opened");
+                    let mut written = 0usize;
                     for line in &lines {
                         w.write_all(line)?;
                         w.write_all(b"\n")?;
+                        written += line.len() + 1;
                     }
-                    // Flush to the OS per append: durability matches the old
-                    // synchronous path (no fsync either way), and the executor
-                    // still never waits on the disk.
                     w.flush()?;
-                    Ok(())
+                    Ok(written)
                 })();
-                if let Err(e) = result {
-                    eprintln!("[toloo] persist append failed: {e:#}");
+                match result {
+                    Ok(bytes) => {
+                        unsynced_bytes = unsynced_bytes.saturating_add(bytes);
+                        let due = (fsync_batch_bytes > 0 && unsynced_bytes >= fsync_batch_bytes)
+                            || interval.is_some_and(|interval| last_sync.elapsed() >= interval);
+                        if due {
+                            if let Err(error) =
+                                sync_log_writer(&mut writer, &mut unsynced_bytes, &mut last_sync)
+                            {
+                                eprintln!("[toloo] persist sync failed: {error:#}");
+                            }
+                        }
+                    }
+                    Err(error) => eprintln!("[toloo] persist append failed: {error:#}"),
                 }
             }
             PersistCmd::Flush(reply) => {
                 let res = flush_log_writer(&mut writer);
+                if res.is_ok() {
+                    unsynced_bytes = 0;
+                    last_sync = std::time::Instant::now();
+                }
                 let _ = reply.send(res);
             }
             PersistCmd::Spill {
@@ -333,16 +416,37 @@ fn run_persist_worker(
                 reply,
             } => {
                 let res = (|| -> Result<()> {
-                    // Make prior appends visible to the rewrite, then close the
-                    // handle — the rewrite replaces the file.
+                    // Make prior appends durable and close the handle — the
+                    // rewrite replaces the file.
                     flush_log_writer(&mut writer)?;
                     spill_rewrite(&events_path, &cold_path, &cold_lines, &spill_ids)
                 })();
+                if res.is_ok() {
+                    unsynced_bytes = 0;
+                    last_sync = std::time::Instant::now();
+                }
                 let _ = reply.send(res);
             }
         }
     }
     let _ = flush_log_writer(&mut writer);
+}
+
+fn sync_log_writer(
+    writer: &mut Option<BufWriter<std::fs::File>>,
+    unsynced_bytes: &mut usize,
+    last_sync: &mut std::time::Instant,
+) -> Result<()> {
+    if *unsynced_bytes == 0 {
+        return Ok(());
+    }
+    if let Some(w) = writer.as_mut() {
+        w.flush()?;
+        w.get_ref().sync_data()?;
+    }
+    *unsynced_bytes = 0;
+    *last_sync = std::time::Instant::now();
+    Ok(())
 }
 
 fn ensure_log_writer(
@@ -363,6 +467,7 @@ fn ensure_log_writer(
 fn flush_log_writer(writer: &mut Option<BufWriter<std::fs::File>>) -> Result<()> {
     if let Some(w) = writer.as_mut() {
         w.flush()?;
+        w.get_ref().sync_data()?;
     }
     *writer = None;
     Ok(())
@@ -609,7 +714,17 @@ impl Pool {
             .spawn({
                 let events_path = events_path.clone();
                 let cold_path = cold_path.clone();
-                move || run_persist_worker(writer_rx, events_path, cold_path)
+                let fsync_interval_ms = config.fsync_interval_ms;
+                let fsync_batch_bytes = config.fsync_batch_bytes;
+                move || {
+                    run_persist_worker(
+                        writer_rx,
+                        events_path,
+                        cold_path,
+                        fsync_interval_ms,
+                        fsync_batch_bytes,
+                    )
+                }
             })
             .context("failed to spawn persistence writer")?;
 
@@ -620,10 +735,17 @@ impl Pool {
             cold_path,
             config: config.clone(),
             spill_lock: Mutex::new(()),
+            blob_lock: Mutex::new(()),
             writer_tx,
         };
         std::fs::create_dir_all(&persist.blobs_dir).with_context(|| {
             format!("failed to create blob dir {}", persist.blobs_dir.display())
+        })?;
+        std::fs::create_dir_all(persist.blobs_dir.join("manifests")).with_context(|| {
+            format!(
+                "failed to create blob manifest dir {}",
+                persist.blobs_dir.join("manifests").display()
+            )
         })?;
         // Ensure cold storage file exists if we're using tiered storage.
         if persist.config.max_resident_blocks > 0 && !persist.cold_path.exists() {
@@ -681,6 +803,12 @@ impl Pool {
     /// Get shard reference for a room (lock-free).
     fn shard(&self, room: Option<&str>) -> &Shard {
         &self.shards[Self::shard_idx(room)]
+    }
+
+    /// Mutation version for the shard containing `room`. Cache entries are
+    /// valid while this value is unchanged.
+    pub fn room_version(&self, room: &str) -> u64 {
+        self.shard(Some(room)).version.load(Ordering::Relaxed)
     }
 
     /// Get mutable shard reference for a room (requires external synchronization for writes).
@@ -929,6 +1057,7 @@ impl Pool {
                     }
                 }
             }
+            shard.version.fetch_add(1, Ordering::Relaxed);
             rebuild_indexes(shard);
         }
 
@@ -990,15 +1119,6 @@ impl Pool {
         p.writer_tx
             .send(PersistCmd::Append(events))
             .map_err(|_| anyhow!("persistence writer stopped"))?;
-        Ok(())
-    }
-
-    fn write_blob_file(&self, blob_id: &str, piece_index: u32, data: &[u8]) -> Result<()> {
-        let Some(p) = &self.persist else {
-            return Ok(());
-        };
-        let path = p.blobs_dir.join(format!("{blob_id}.{piece_index}"));
-        std::fs::write(path, data)?;
         Ok(())
     }
 
@@ -1532,9 +1652,7 @@ impl Pool {
     }
 
     pub fn get_uncommitted(&self, room: &str) -> Result<Vec<Arc<PoolEntry>>> {
-        let mut out = self.select(|e| e.room.as_deref() == Some(room) && e.tc.is_none())?;
-        out.sort_by(|a, b| cmp_ts_id(a, b));
-        Ok(out)
+        self.pending_for_room(room, &[], usize::MAX)
     }
 
     /// Return committed envelopes matching optional room and type filters, after `after_tc`.
@@ -1613,16 +1731,42 @@ impl Pool {
         types: &[&str],
         limit: usize,
     ) -> Result<Vec<Arc<PoolEntry>>> {
+        self.pending_for_room(room, types, limit)
+    }
+
+    fn pending_for_room(
+        &self,
+        room: &str,
+        types: &[&str],
+        limit: usize,
+    ) -> Result<Vec<Arc<PoolEntry>>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let mut out = self.select(|entry| {
-            entry.room.as_deref() == Some(room)
-                && entry.tc.is_none()
-                && (types.is_empty() || types.contains(&entry.event_type.as_ref()))
-        })?;
-        out.sort_by(|a, b| cmp_ts_id(a, b));
-        out.truncate(limit);
+        let shard = self.shard(Some(room));
+        let Some(index) = shard.by_room_pending.get(room) else {
+            return Ok(Vec::new());
+        };
+        let events = shard.events.read().expect("events lock poisoned");
+        let mut out = Vec::with_capacity(limit.min(index.len()));
+        for (_, id, idx) in index.iter() {
+            if out.len() >= limit {
+                break;
+            }
+            let Some(entry) = events.get(*idx).and_then(Option::as_ref) else {
+                continue;
+            };
+            if entry.id.as_ref() != id.as_ref()
+                || entry.room.as_deref() != Some(room)
+                || entry.tc.is_some()
+            {
+                continue;
+            }
+            if !types.is_empty() && !types.contains(&entry.event_type.as_ref()) {
+                continue;
+            }
+            out.push(Arc::clone(entry));
+        }
         Ok(out)
     }
 
@@ -1851,63 +1995,104 @@ impl Pool {
     }
 
     // ── Blob Piece Storage (§11.7) ─────────────────────────────────────
-    /// Blob pieces are stored ON-DISK ONLY. No in-memory mirror.
-    /// This prevents memory leaks on devices with large blob transfers.
+    /// Pieces are stored ON-DISK ONLY, keyed by their SHA-256 hex hash.
+    /// Manifests are stored under `<blobs>/manifests/<blob_hash>.json`.
+    /// No in-memory mirror, so large transfers do not grow the resident set.
 
-    /// Store a single blob piece (writes directly to file).
-    pub fn put_blob_piece(&self, blob_id: &str, piece_index: u32, data: &[u8]) -> Result<()> {
-        self.write_blob_file(blob_id, piece_index, data)
+    /// Whether this pool can persist blob pieces.
+    pub fn blob_storage_available(&self) -> bool {
+        self.persist.is_some()
     }
 
-    /// Fetch a single blob piece (reads directly from file).
-    pub fn get_blob_piece(&self, blob_id: &str, piece_index: u32) -> Result<Option<Vec<u8>>> {
+    fn blob_piece_path(&self, piece_hash: &str) -> Result<Option<PathBuf>> {
         let Some(p) = &self.persist else {
             return Ok(None);
         };
-        let path = p.blobs_dir.join(format!("{blob_id}.{piece_index}"));
+        let hash = normalize_hash_hex(piece_hash, "piece hash")?;
+        Ok(Some(p.blobs_dir.join(hash)))
+    }
+
+    fn blob_manifest_path(&self, blob_hash: &str) -> Result<Option<PathBuf>> {
+        let Some(p) = &self.persist else {
+            return Ok(None);
+        };
+        let hash = normalize_hash_hex(blob_hash, "blob hash")?;
+        Ok(Some(
+            p.blobs_dir.join("manifests").join(format!("{hash}.json")),
+        ))
+    }
+
+    /// Store a content-addressed piece after verifying its hash.
+    pub fn put_blob_piece_by_hash(&self, piece_hash: &str, data: &[u8]) -> Result<()> {
+        let Some(path) = self.blob_piece_path(piece_hash)? else {
+            return Ok(());
+        };
+        let expected = normalize_hash_hex(piece_hash, "piece hash")?;
+        let actual = hex::encode(sha256(data));
+        if actual != expected {
+            bail!("blob piece hash mismatch");
+        }
+        let p = self.persist.as_ref().expect("checked above");
+        let _guard = p.blob_lock.lock().expect("blob lock poisoned");
+        write_atomic(&path, data)
+    }
+
+    /// Fetch a piece by its SHA-256 hex hash.
+    pub fn get_blob_piece_by_hash(&self, piece_hash: &str) -> Result<Option<Vec<u8>>> {
+        let Some(path) = self.blob_piece_path(piece_hash)? else {
+            return Ok(None);
+        };
         if !path.exists() {
             return Ok(None);
         }
-        let data = std::fs::read(path)?;
-        Ok(Some(data))
+        Ok(Some(std::fs::read(path)?))
     }
 
-    /// Fetch all pieces for a blob, ordered by index. Returns None unless
-    /// exactly `expected_pieces` pieces (indexed 0..N with no gaps) are stored.
-    pub fn get_blob(&self, blob_id: &str, expected_pieces: u32) -> Result<Option<Vec<Vec<u8>>>> {
-        // First verify the total count matches
-        let stored = self.blob_piece_count(blob_id)?;
-        if stored != expected_pieces {
+    /// Check whether a piece is stored without reading its bytes.
+    pub fn has_blob_piece(&self, piece_hash: &str) -> Result<bool> {
+        let Some(path) = self.blob_piece_path(piece_hash)? else {
+            return Ok(false);
+        };
+        Ok(path.is_file())
+    }
+
+    /// Store the manifest that maps a blob hash to its ordered piece hashes.
+    pub fn put_blob_manifest(&self, manifest: &BlobManifest) -> Result<()> {
+        manifest.validate()?;
+        let Some(path) = self.blob_manifest_path(&manifest.hash)? else {
+            return Ok(());
+        };
+        let bytes = serde_json::to_vec(manifest).context("serialize blob manifest")?;
+        let p = self.persist.as_ref().expect("checked above");
+        let _guard = p.blob_lock.lock().expect("blob lock poisoned");
+        write_atomic(&path, &bytes)
+    }
+
+    /// Fetch a blob manifest by blob hash.
+    pub fn get_blob_manifest(&self, blob_hash: &str) -> Result<Option<BlobManifest>> {
+        let Some(path) = self.blob_manifest_path(blob_hash)? else {
+            return Ok(None);
+        };
+        if !path.exists() {
             return Ok(None);
         }
-        let mut out = Vec::with_capacity(expected_pieces as usize);
-        for i in 0..expected_pieces {
-            match self.get_blob_piece(blob_id, i)? {
-                Some(data) => out.push(data),
-                None => return Ok(None),
-            }
-        }
-        Ok(Some(out))
+        let bytes = std::fs::read(path)?;
+        let manifest: BlobManifest =
+            serde_json::from_slice(&bytes).context("invalid stored blob manifest")?;
+        manifest.validate()?;
+        Ok(Some(manifest))
     }
 
-    /// Count stored pieces for a blob (scans directory).
-    pub fn blob_piece_count(&self, blob_id: &str) -> Result<u32> {
-        let Some(p) = &self.persist else {
-            return Ok(0);
-        };
-        let mut count = 0u32;
-        for entry in std::fs::read_dir(&p.blobs_dir)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
-            if name.starts_with(&format!("{blob_id}.")) {
-                count += 1;
+    /// Return the pieces of a manifest that are currently stored, in order.
+    pub fn stored_blob_pieces(&self, manifest: &BlobManifest) -> Result<Vec<(u32, Vec<u8>)>> {
+        manifest.validate()?;
+        let mut out = Vec::new();
+        for (index, hash) in manifest.pieces.iter().enumerate() {
+            if let Some(data) = self.get_blob_piece_by_hash(hash)? {
+                out.push((index as u32, data));
             }
         }
-        Ok(count)
+        Ok(out)
     }
 
     // ── Local Moderation / Blocklist (§13.3) ───────────────────────────
@@ -2413,6 +2598,7 @@ fn insert_new(shard: &Shard, env: &Envelope, id: &str) {
         idx
     };
     shard.live.fetch_add(1, Ordering::Relaxed);
+    shard.version.fetch_add(1, Ordering::Relaxed);
     shard.by_id.insert(entry.id.clone(), idx);
     index_entry(shard, &entry, idx);
 }
@@ -2429,6 +2615,15 @@ fn index_entry(shard: &Shard, entry: &PoolEntry, idx: usize) {
             .entry((room.as_ref().to_string(), ch))
             .or_default()
             .insert(channel_key);
+    }
+    if entry.tc.is_none() {
+        if let Some(room) = &entry.room {
+            shard
+                .by_room_pending
+                .entry(room.clone())
+                .or_default()
+                .insert((entry.ts, entry.id.clone(), idx));
+        }
     }
     if let Some(tc) = entry.tc {
         if let Some(room) = &entry.room {
@@ -2447,20 +2642,41 @@ fn index_entry(shard: &Shard, entry: &PoolEntry, idx: usize) {
 }
 
 fn remove_id(shard: &Shard, id: &str) {
-    if let Some((_, idx)) = shard.by_id.remove(id) {
+    let Some((_, idx)) = shard.by_id.remove(id) else {
+        return;
+    };
+    let removed = {
         let mut events = shard.events.write().expect("events lock poisoned");
         let matches = events
             .get(idx)
             .and_then(|slot| slot.as_ref())
             .is_some_and(|entry| entry.id.as_ref() == id);
         if matches {
-            events[idx] = None;
+            let entry = events[idx].take();
             shard.live.fetch_sub(1, Ordering::Relaxed);
+            shard.version.fetch_add(1, Ordering::Relaxed);
+            entry
+        } else {
+            None
         }
-        // Secondary indexes are not cleaned up here for performance.
-        // They are rebuilt on compact() and prune_retention().
-        // Stale index entries are filtered out at query time by checking events[idx].is_some().
+    };
+    if let Some(entry) = removed {
+        if entry.tc.is_none() {
+            if let Some(room) = &entry.room {
+                let mut empty = false;
+                if let Some(mut pending) = shard.by_room_pending.get_mut(room.as_ref()) {
+                    pending.remove(&(entry.ts, entry.id.clone(), idx));
+                    empty = pending.is_empty();
+                }
+                if empty {
+                    shard.by_room_pending.remove(room.as_ref());
+                }
+            }
+        }
     }
+    // Other secondary indexes are not cleaned up here for performance.
+    // They are rebuilt on compact() and prune_retention(); stale entries are
+    // filtered at query time by checking events[idx].is_some().
 }
 
 /// Rebuild all secondary indexes from the current events vector.
@@ -2474,6 +2690,7 @@ fn rebuild_indexes(shard: &Shard) {
 
     shard.by_room_channel.clear();
     shard.by_room_tc.clear();
+    shard.by_room_pending.clear();
     shard
         .by_author_room_tc
         .write()
@@ -2554,10 +2771,6 @@ fn cmp_tc(a: &PoolEntry, b: &PoolEntry) -> std::cmp::Ordering {
         .then_with(|| a.id.cmp(&b.id))
 }
 
-fn cmp_ts_id(a: &PoolEntry, b: &PoolEntry) -> std::cmp::Ordering {
-    a.ts.cmp(&b.ts).then_with(|| a.id.cmp(&b.id))
-}
-
 /// Load a `RuleSet` from the latest committed channel -1 envelope in the pool.
 /// Returns an empty `RuleSet` if no metadata exists yet.
 pub fn ruleset_from_pool(pool: &Pool, room: &str) -> Result<RuleSet> {
@@ -2576,6 +2789,8 @@ pub fn ruleset_from_pool(pool: &Pool, room: &str) -> Result<RuleSet> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use crate::fixtures::*;
 
     use serde_json::json;
@@ -2626,6 +2841,33 @@ mod tests {
             .get_room_channel(&room.sig.pub_key, 1)
             .expect("query should succeed");
         assert_eq!(entries.len(), 1);
+    }
+
+    #[test]
+    fn room_version_tracks_mutations() {
+        let pool = Pool::memory().expect("pool");
+        let node = mk_node();
+        let room = mk_room();
+        let room_key = room.sig.pub_key.clone();
+        let initial = pool.room_version(&room_key);
+
+        let env = mk_room_event(
+            &node,
+            &room,
+            "room.message",
+            100,
+            json!({"ch": 1, "body": "versioned"}),
+        );
+        pool.put(&env).expect("put");
+        let inserted = pool.room_version(&room_key);
+        assert!(inserted > initial);
+
+        pool.put(&env).expect("duplicate put");
+        assert_eq!(pool.room_version(&room_key), inserted);
+
+        let commit = wrap_commit(env, &room, 200).expect("commit");
+        pool.put(&commit).expect("put commit");
+        assert!(pool.room_version(&room_key) > inserted);
     }
 
     #[test]
@@ -2682,6 +2924,145 @@ mod tests {
         assert_eq!(ids.len(), 3); // returns ID for each input position
         assert_eq!(ids[0], ids[1]); // but deduplicated to same ID
         assert_eq!(ids[1], ids[2]);
+    }
+
+    #[test]
+    fn pending_index_orders_filters_limits_and_drops_committed_events() {
+        let pool = Pool::memory().expect("pool should initialize");
+        let author = mk_node();
+        let room = mk_room();
+        let other_room = mk_room();
+        let room_pub = room.sig.pub_key.clone();
+
+        let join = mk_room_event(&author, &room, "room.join", 100, json!({}));
+        let first = mk_room_event(
+            &author,
+            &room,
+            "room.message",
+            200,
+            json!({"ch": 1, "body": "one"}),
+        );
+        let second = mk_room_event(
+            &author,
+            &room,
+            "room.message",
+            300,
+            json!({"ch": 1, "body": "two"}),
+        );
+        let other = mk_room_event(
+            &author,
+            &other_room,
+            "room.message",
+            150,
+            json!({"ch": 1, "body": "other"}),
+        );
+        pool.put_batch(&[&second, &join, &first, &other])
+            .expect("batch insert");
+
+        let timestamps = |entries: Vec<Arc<PoolEntry>>| -> Vec<u64> {
+            entries.iter().map(|entry| entry.ts).collect()
+        };
+
+        assert_eq!(
+            timestamps(pool.get_pending(&room_pub, &[], 10).expect("pending")),
+            vec![100, 200, 300]
+        );
+        assert_eq!(
+            timestamps(
+                pool.get_pending(&room_pub, &["room.message"], 10)
+                    .expect("typed pending")
+            ),
+            vec![200, 300]
+        );
+        assert_eq!(
+            timestamps(
+                pool.get_pending(&room_pub, &["room.message"], 1)
+                    .expect("limited pending")
+            ),
+            vec![200]
+        );
+        assert_eq!(
+            timestamps(pool.get_uncommitted(&room_pub).expect("uncommitted")),
+            vec![100, 200, 300]
+        );
+
+        let committed = wrap_commit(first, &room, 400).expect("commit");
+        pool.put(&committed).expect("put committed");
+
+        assert_eq!(
+            timestamps(pool.get_pending(&room_pub, &[], 10).expect("pending")),
+            vec![100, 300]
+        );
+        assert_eq!(
+            timestamps(pool.get_uncommitted(&room_pub).expect("uncommitted")),
+            vec![100, 300]
+        );
+        assert!(pool
+            .get_pending(&room_pub, &[], 0)
+            .expect("zero limit")
+            .is_empty());
+        assert!(pool
+            .get_pending("unknown-room", &[], 10)
+            .expect("unknown room")
+            .is_empty());
+    }
+
+    #[test]
+    fn pending_index_survives_spill_rebuild_and_reopen() {
+        let base = tmp_base("pending_spill");
+        let path = base.to_str().unwrap().to_owned();
+        let config = PoolConfig {
+            max_resident_blocks: 3,
+            tail_blocks_to_keep: 3,
+            cold_storage_path: None,
+            ..PoolConfig::default()
+        };
+        let room_key;
+
+        {
+            let pool = Pool::open(&path, config).expect("open");
+            let node = mk_node();
+            let room = mk_room();
+            room_key = room.sig.pub_key.clone();
+            for i in 0..6 {
+                let event = mk_room_event(
+                    &node,
+                    &room,
+                    "room.message",
+                    1000 + i,
+                    json!({"ch": 1, "body": format!("msg{i}")}),
+                );
+                pool.put(&wrap_commit(event, &room, 2000 + i).unwrap())
+                    .expect("put committed");
+            }
+            let pending = mk_room_event(
+                &node,
+                &room,
+                "room.message",
+                10_000,
+                json!({"ch": 1, "body": "pending"}),
+            );
+            pool.put(&pending).expect("put pending");
+
+            let entries = pool.get_pending(&room_key, &[], 10).expect("pending");
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].ts, 10_000);
+        }
+
+        let pool = Pool::open_default(&path).expect("reopen");
+        let entries = pool.get_pending(&room_key, &[], 10).expect("pending");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].ts, 10_000);
+        assert_eq!(
+            pool.get_uncommitted(&room_key)
+                .expect("uncommitted")
+                .iter()
+                .map(|entry| entry.ts)
+                .collect::<Vec<_>>(),
+            vec![10_000]
+        );
+
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]
@@ -2919,39 +3300,49 @@ mod tests {
     // ---- Blob piece storage (on-disk only) ----
 
     #[test]
-    fn blob_piece_store_and_fetch() {
+    fn blob_pieces_and_manifest_round_trip_by_hash() {
         let base = tmp_base("blob");
         let path = base.to_str().unwrap().to_owned();
         let pool = Pool::open_default(&path).unwrap();
+        let data = b"piece0piece1";
+        let (manifest, pieces) = crate::blob::split_blob(data, 6).unwrap();
 
-        pool.put_blob_piece("blob1", 0, b"piece0").unwrap();
-        pool.put_blob_piece("blob1", 1, b"piece1").unwrap();
+        pool.put_blob_manifest(&manifest).unwrap();
+        for (index, piece) in pieces.iter().enumerate() {
+            pool.put_blob_piece_by_hash(&manifest.pieces[index], piece)
+                .unwrap();
+        }
 
-        assert_eq!(pool.blob_piece_count("blob1").unwrap(), 2);
-        assert_eq!(pool.get_blob_piece("blob1", 0).unwrap().unwrap(), b"piece0");
-        assert_eq!(pool.get_blob_piece("blob1", 1).unwrap().unwrap(), b"piece1");
-        assert!(pool.get_blob_piece("blob1", 2).unwrap().is_none());
+        assert!(pool.blob_storage_available());
+        let stored = pool.stored_blob_pieces(&manifest).unwrap();
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[0].0, 0);
+        assert_eq!(stored[1].1, pieces[1]);
+        assert_eq!(
+            crate::blob::assemble_blob(&manifest, &pieces).unwrap(),
+            data
+        );
+
+        let loaded = pool.get_blob_manifest(&manifest.hash).unwrap().unwrap();
+        assert_eq!(loaded, manifest);
+        assert!(pool
+            .get_blob_piece_by_hash(&"0".repeat(64))
+            .unwrap()
+            .is_none());
 
         std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]
-    fn get_blob_returns_all_pieces_in_order() {
-        let base = tmp_base("blob2");
+    fn blob_storage_rejects_bad_hashes_and_paths() {
+        let base = tmp_base("blob-bad");
         let path = base.to_str().unwrap().to_owned();
         let pool = Pool::open_default(&path).unwrap();
 
-        pool.put_blob_piece("blob2", 0, b"aaa").unwrap();
-        pool.put_blob_piece("blob2", 1, b"bbb").unwrap();
-        pool.put_blob_piece("blob2", 2, b"ccc").unwrap();
-
-        let pieces = pool.get_blob("blob2", 3).unwrap().unwrap();
-        assert_eq!(pieces.len(), 3);
-        assert_eq!(pieces[0], b"aaa");
-        assert_eq!(pieces[2], b"ccc");
-
-        // Wrong expected count returns None
-        assert!(pool.get_blob("blob2", 2).unwrap().is_none());
+        assert!(pool.put_blob_piece_by_hash("../escape", b"x").is_err());
+        assert!(pool.put_blob_piece_by_hash(&"a".repeat(64), b"x").is_err());
+        assert!(pool.get_blob_piece_by_hash("not-a-hash").is_err());
+        assert!(pool.get_blob_manifest("../manifest").is_err());
 
         std::fs::remove_dir_all(&base).ok();
     }
@@ -3151,6 +3542,7 @@ mod tests {
         let base = tmp_base("reopen");
         let path = base.to_str().unwrap().to_owned();
         let room_key;
+        let blob_hash;
 
         {
             let pool = Pool::open_default(&path).expect("open");
@@ -3170,7 +3562,11 @@ mod tests {
             pool.check_tofu_pin("NODE_P", "fp", 5).expect("pin");
             pool.block_node("NODE_SPAM", "block", None, 6)
                 .expect("block");
-            pool.put_blob_piece("blobz", 0, b"zzz").expect("piece");
+            let (manifest, pieces) = crate::blob::split_blob(b"zzz", 3).unwrap();
+            blob_hash = manifest.pieces[0].clone();
+            pool.put_blob_manifest(&manifest).expect("manifest");
+            pool.put_blob_piece_by_hash(&blob_hash, &pieces[0])
+                .expect("piece");
         }
 
         let pool = Pool::open_default(&path).expect("reopen");
@@ -3178,7 +3574,10 @@ mod tests {
         assert_eq!(pool.get_room_channel(&room_key, 1).unwrap().len(), 1);
         assert_eq!(pool.get_tofu_pin("NODE_P").unwrap().unwrap().0, "fp");
         assert!(pool.is_blocked("NODE_SPAM").unwrap());
-        assert_eq!(pool.get_blob_piece("blobz", 0).unwrap().unwrap(), b"zzz");
+        assert_eq!(
+            pool.get_blob_piece_by_hash(&blob_hash).unwrap().unwrap(),
+            b"zzz"
+        );
 
         std::fs::remove_dir_all(&base).ok();
     }
@@ -3280,6 +3679,8 @@ mod tests {
         assert_eq!(config.retention_public_days, 7);
         assert_eq!(config.retention_personal_days, 90);
         assert_eq!(config.retention_private_days, 30);
+        assert_eq!(config.fsync_interval_ms, 1_000);
+        assert_eq!(config.fsync_batch_bytes, 4 * 1024 * 1024);
     }
 
     #[test]

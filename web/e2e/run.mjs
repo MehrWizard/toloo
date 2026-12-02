@@ -1,0 +1,398 @@
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+    findChrome,
+    launchClient,
+    poll,
+    resolveCli,
+    sleep,
+    startRelay,
+    startStaticServer,
+} from "./harness.mjs";
+
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(scriptDir, "../..");
+const distDir = path.join(repoRoot, "web", "dist");
+const INDEX = path.join(distDir, "index.html");
+const PASSPHRASE = "toloo-e2e-passphrase";
+const ROOM = "E2E Room";
+const ALICE_TEXT = "Hello from Alice";
+const BOB_TEXT = "Hello from Bob";
+const ATTACHMENT_NAME = "e2e-note.txt";
+const ATTACHMENT_TEXT = "Toloo attachment E2E payload\n";
+const DM_ATTACHMENT_NAME = "e2e-dm.txt";
+const DM_ATTACHMENT_TEXT = "Toloo encrypted DM attachment E2E\n";
+const SYNC_BUTTON = '[aria-label="Sync room"]';
+const SYNC_IDLE = `(() => {
+    const button = document.querySelector(${JSON.stringify(SYNC_BUTTON)});
+    return button && !button.disabled && !button.classList.contains("spinning");
+})()`;
+
+function sentExpression(text) {
+    return `(() => {
+        const article = [...document.querySelectorAll(".message")]
+            .find((node) => node.querySelector(".bubble-text")?.textContent === ${JSON.stringify(text)});
+        return article?.querySelector(".bubble-status")?.textContent.trim() === "sent";
+    })()`;
+}
+
+async function setupClient(page, relayUrl) {
+    await page.wait(`!!document.querySelector(".sidebar")`, "app shell");
+    await page.click('[aria-label="Identity and settings"]');
+    await page.wait(`!!document.querySelector(".modal-panel")`, "settings");
+    await page.clickText(".modal-panel button", "Create identity");
+    await page.wait(`!!document.querySelector(".lock-screen")`, "vault setup");
+    await page.setValue(
+        '.lock-screen input[placeholder="Passphrase"]',
+        PASSPHRASE,
+    );
+    await page.setValue(
+        '.lock-screen input[placeholder="Confirm passphrase"]',
+        PASSPHRASE,
+    );
+    await page.wait(
+        `!document.querySelector('.lock-screen button[type="submit"]')?.disabled`,
+        "vault submit enabled",
+    );
+    await page.clickText(".lock-screen button", "Encrypt and continue");
+    await page.wait(`!document.querySelector(".lock-screen")`, "vault ready");
+
+    await page.setValue(".inline-form input", relayUrl);
+    await page.wait(
+        `!([...document.querySelectorAll(".inline-form button")].find((node) => node.textContent.includes("Add")))?.disabled`,
+        "relay add enabled",
+    );
+    await page.clickText(".inline-form button", "Add");
+    await page.wait(
+        `[...document.querySelectorAll(".relay-list code")].some((node) => node.textContent.includes(${JSON.stringify(relayUrl)}))`,
+        "relay saved",
+    );
+    await page.click('.modal-panel [aria-label="Close"]');
+    await page.wait(`!document.querySelector(".modal-panel")`, "settings closed");
+}
+
+async function createRoom(page) {
+    await page.click('[aria-label="New room"]');
+    await page.wait(
+        `!!document.querySelector('input[placeholder="Room name (optional)"]')`,
+        "new room modal",
+    );
+    await page.setValue('input[placeholder="Room name (optional)"]', ROOM);
+    await page.clickText(".modal-panel button", "Create Room");
+    await page.wait(`!document.querySelector(".modal-panel")`, "room modal closed");
+    await page.wait(`!!document.querySelector('[aria-label="Message"]')`, "composer");
+    await page.wait(
+        `document.body.textContent.includes(${JSON.stringify(ROOM)})`,
+        "room title",
+    );
+}
+
+async function sendMessage(page, text) {
+    await page.setValue('[aria-label="Message"]', text);
+    await page.wait(
+        `!document.querySelector('[aria-label="Send message"]')?.disabled`,
+        "send enabled",
+    );
+    await page.click('[aria-label="Send message"]');
+    await page.waitForMessage(text, 25000);
+}
+
+async function attachFile(page, name, text) {
+    const bytes = [...new TextEncoder().encode(text)];
+    const attached = await page.evaluate(
+        `(() => {
+            const input = document.querySelector(".attachment-input");
+            if (!input) return false;
+            const file = new File([new Uint8Array(${JSON.stringify(bytes)})], ${JSON.stringify(name)}, { type: "text/plain" });
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            input.files = transfer.files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+            return true;
+        })()`,
+    );
+    if (!attached) throw new Error(`${page.name}: missing attachment input`);
+    await page.wait(
+        `[...document.querySelectorAll(".attachment-name")].some((node) => node.textContent === ${JSON.stringify(name)})`,
+        "attachment card",
+        30000,
+    );
+}
+
+async function identityKeys(page) {
+    await page.click('[aria-label="Identity and settings"]');
+    await page.wait(`!!document.querySelector(".modal-panel")`, "settings");
+    await page.wait(
+        `document.querySelectorAll(".identity-key-block code").length === 2`,
+        "identity keys",
+    );
+    const keys = await page.evaluate(
+        `[...document.querySelectorAll(".identity-key-block code")].map((node) => node.textContent)`,
+    );
+    await page.click('.modal-panel [aria-label="Close"]');
+    await page.wait(`!document.querySelector(".modal-panel")`, "settings closed");
+    return { sigPub: keys[0], encPub: keys[1] };
+}
+
+async function addDmContact(page, keys, name) {
+    await page.click('[aria-label="New direct message"]');
+    await page.wait(
+        `!!document.querySelector('input[placeholder="Signing public key"]')`,
+        "new DM modal",
+    );
+    await page.setValue('input[placeholder="Signing public key"]', keys.sigPub);
+    await page.setValue(
+        'input[placeholder="Encryption public key"]',
+        keys.encPub,
+    );
+    await page.setValue('input[placeholder="Display name (optional)"]', name);
+    await page.clickText(".modal-panel button", "Start conversation");
+    await page.wait(`!document.querySelector(".modal-panel")`, "DM modal closed");
+    await page.wait(
+        `[...document.querySelectorAll(".dm-row-main .room-row-name")].some((node) => node.textContent === ${JSON.stringify(name)})`,
+        "DM row",
+    );
+}
+
+async function openDm(page, name) {
+    await page.clickText(".dm-row-main", name);
+    await page.wait(
+        `!!document.querySelector('[aria-label="Private message"]')`,
+        "DM composer",
+    );
+}
+
+async function syncDmUntil(page, expression, label, timeout = 30000) {
+    const deadline = Date.now() + timeout;
+    const idle = `(() => {
+        const button = document.querySelector('[aria-label="Sync direct messages"]');
+        return button && !button.disabled && !button.classList.contains("spinning");
+    })()`;
+    while (Date.now() < deadline) {
+        if (await page.evaluate(expression)) return;
+        if (await page.evaluate(idle)) {
+            await page.click('[aria-label="Sync direct messages"]');
+        }
+        await sleep(250);
+    }
+    throw new Error(`${page.name}: timed out waiting for ${label}`);
+}
+
+async function downloadAttachment(page, name, directory, expected) {
+    await page.cdp.send("Page.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath: directory,
+    });
+    const clicked = await page.evaluate(
+        `(() => {
+            const card = [...document.querySelectorAll(".attachment-card")]
+                .find((node) => node.querySelector(".attachment-name")?.textContent === ${JSON.stringify(name)});
+            if (!card) return false;
+            card.click();
+            return true;
+        })()`,
+    );
+    if (!clicked) throw new Error(`${page.name}: attachment card not found`);
+    const target = path.join(directory, name);
+    await poll(
+        () => existsSync(target) && readFileSync(target, "utf8") === expected,
+        30000,
+        `${page.name}: attachment download`,
+    );
+}
+
+async function readInvite(page) {
+    await page.click('[aria-label="Room actions"]');
+    await page.wait(`!!document.querySelector(".dropdown")`, "room menu");
+    await page.clickText(".dropdown-item", "Share invite");
+    await page.wait(`!!document.querySelector(".invite-box")`, "invite box");
+    const invite = await page.evaluate(
+        'document.querySelector(".invite-box").value',
+    );
+    if (!invite) throw new Error("invite is empty");
+    await page.clickText(".modal-panel button", "Done");
+    await page.wait(`!document.querySelector(".modal-panel")`, "invite closed");
+    return invite;
+}
+
+async function joinRoom(page, invite) {
+    await page.click('[aria-label="New room"]');
+    await page.wait(
+        `!!document.querySelector('input[placeholder="toloo:// invite or room key"]')`,
+        "join room modal",
+    );
+    await page.setValue(
+        'input[placeholder="toloo:// invite or room key"]',
+        invite,
+    );
+    await page.wait(
+        `!([...document.querySelectorAll(".modal-panel button")].find((node) => node.textContent.includes("Join Room")))?.disabled`,
+        "join enabled",
+    );
+    await page.clickText(".modal-panel button", "Join Room");
+    await page.wait(`!document.querySelector(".modal-panel")`, "join modal closed", 25000);
+    await page.wait(`!!document.querySelector('[aria-label="Message"]')`, "composer");
+}
+
+async function syncUntil(page, expression, label, timeout = 30000) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+        if (await page.evaluate(expression)) return;
+        if (await page.evaluate(SYNC_IDLE)) {
+            await page.click(SYNC_BUTTON);
+        }
+        await sleep(250);
+    }
+    throw new Error(`${page.name}: timed out waiting for ${label}`);
+}
+
+async function waitSyncIdle(page) {
+    await page.wait(SYNC_IDLE, "sync idle", 30000);
+}
+
+async function main() {
+    if (!existsSync(INDEX)) {
+        throw new Error(
+            "web/dist is missing; run `TOLOO_WEB_CSP_INSECURE=1 npm run build` from web/.",
+        );
+    }
+    if (!readFileSync(INDEX, "utf8").includes("http: ws:")) {
+        throw new Error(
+            "E2E must run against an HTTP build; rebuild with TOLOO_WEB_CSP_INSECURE=1.",
+        );
+    }
+    const chromeBin = findChrome();
+    const cliBin = resolveCli(repoRoot);
+    const workDir = mkdtempSync(path.join(tmpdir(), "toloo-e2e-"));
+    let server;
+    let relay;
+    let alice;
+    let bob;
+
+    try {
+        console.log("e2e: starting local relay and static server");
+        server = await startStaticServer(distDir);
+        relay = await startRelay({ cliBin, workDir });
+
+        console.log("e2e: Alice creates an identity and room");
+        alice = await launchClient({
+            chromeBin,
+            appUrl: server.url,
+            name: "alice",
+        });
+        await setupClient(alice.page, relay.url);
+        await createRoom(alice.page);
+        await sendMessage(alice.page, ALICE_TEXT);
+        await alice.page.waitForSent(ALICE_TEXT, 30000);
+        const invite = await readInvite(alice.page);
+
+        console.log("e2e: Bob joins and sends");
+        bob = await launchClient({
+            chromeBin,
+            appUrl: server.url,
+            name: "bob",
+        });
+        await setupClient(bob.page, relay.httpUrl);
+        await joinRoom(bob.page, invite);
+        await bob.page.waitForMessage(ALICE_TEXT, 30000);
+        await sendMessage(bob.page, BOB_TEXT);
+
+        console.log("e2e: key holder commits Bob's pending message");
+        await syncUntil(
+            alice.page,
+            `[...document.querySelectorAll(".bubble-text")].some((node) => node.textContent === ${JSON.stringify(BOB_TEXT)})`,
+            "key holder to fetch Bob's message",
+        );
+        await waitSyncIdle(alice.page);
+
+        console.log("e2e: Bob receives the commit");
+        await syncUntil(
+            bob.page,
+            sentExpression(BOB_TEXT),
+            "Bob's message to be committed",
+        );
+
+        const bobState = await bob.page.messageState(BOB_TEXT);
+        const aliceState = await alice.page.messageState(ALICE_TEXT);
+        if (bobState?.status !== "sent" || aliceState?.status !== "sent") {
+            throw new Error(
+                `unexpected statuses: Bob=${bobState?.status} Alice=${aliceState?.status}`,
+            );
+        }
+
+        console.log("e2e: Alice uploads a room attachment");
+        await attachFile(alice.page, ATTACHMENT_NAME, ATTACHMENT_TEXT);
+        await syncUntil(
+            bob.page,
+            `[...document.querySelectorAll(".attachment-name")].some((node) => node.textContent === ${JSON.stringify(ATTACHMENT_NAME)})`,
+            "Bob to receive the attachment",
+        );
+        const downloadDir = path.join(workDir, "downloads");
+        mkdirSync(downloadDir, { recursive: true });
+        await downloadAttachment(
+            bob.page,
+            ATTACHMENT_NAME,
+            downloadDir,
+            ATTACHMENT_TEXT,
+        );
+
+        console.log("e2e: encrypted DM attachment");
+        const aliceKeys = await identityKeys(alice.page);
+        const bobKeys = await identityKeys(bob.page);
+        await addDmContact(bob.page, aliceKeys, "Alice E2E");
+        await addDmContact(alice.page, bobKeys, "Bob E2E");
+        await openDm(bob.page, "Alice E2E");
+        await attachFile(bob.page, DM_ATTACHMENT_NAME, DM_ATTACHMENT_TEXT);
+        await openDm(alice.page, "Bob E2E");
+        await syncDmUntil(
+            alice.page,
+            `[...document.querySelectorAll(".attachment-name")].some((node) => node.textContent === ${JSON.stringify(DM_ATTACHMENT_NAME)})`,
+            "encrypted DM attachment",
+        );
+        const dmDownloadDir = path.join(workDir, "dm-downloads");
+        mkdirSync(dmDownloadDir, { recursive: true });
+        await downloadAttachment(
+            alice.page,
+            DM_ATTACHMENT_NAME,
+            dmDownloadDir,
+            DM_ATTACHMENT_TEXT,
+        );
+
+        console.log("PASS browser E2E: identity → relay → chat → room and DM attachments");
+    } catch (error) {
+        for (const client of [alice, bob]) {
+            if (!client) continue;
+            try {
+                const text = await client.page.bodyText();
+                console.error(
+                    `\n${client.page.name} page:\n${text.slice(0, 2000)}`,
+                );
+            } catch {
+                // The browser may already be gone.
+            }
+        }
+        throw error;
+    } finally {
+        if (alice) await alice.close();
+        if (bob) await bob.close();
+        if (relay) await relay.close();
+        if (server) await server.close();
+        rmSync(workDir, { recursive: true, force: true });
+    }
+}
+
+main().then(
+    () => process.exit(0),
+    (error) => {
+        console.error(error);
+        process.exit(1);
+    },
+);
