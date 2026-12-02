@@ -121,15 +121,25 @@ adb shell am start -W -n com.irandawn.toloo/.TolooActivity \
   -f 0x10008000 | tee start-after-relay.txt
 grep -q 'Activity: com.irandawn.toloo/.TolooActivity' start-after-relay.txt
 sleep 6
-for i in $(seq 1 15); do
-  relay_pids > relay-pid-after-relaunch.txt
-  if [ ! -s relay-pid-after-relaunch.txt ]; then break; fi
-  sleep 1
-done
 adb shell ps -A > processes-after-relaunch.txt || true
 adb logcat -d -v threadtime > after-relaunch-logcat.txt || true
-test ! -s relay-pid-after-relaunch.txt
 main_pids > main-pid-after-relaunch.txt
 test -s main-pid-after-relaunch.txt
 ! grep -q 'Toloo engine failed' after-relaunch-logcat.txt
+python3 - <<'PY'
+import socket
+import time
+
+deadline = time.time() + 15
+while time.time() < deadline:
+    try:
+        sock = socket.create_connection(("127.0.0.1", 17701), timeout=1)
+        sock.close()
+        time.sleep(1)
+    except OSError:
+        print("relay stopped accepting after relaunch")
+        break
+else:
+    raise SystemExit("relay still accepts connections after relaunch")
+PY
 adb shell am force-stop com.irandawn.toloo || true
