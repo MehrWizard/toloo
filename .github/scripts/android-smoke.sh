@@ -127,19 +127,39 @@ main_pids > main-pid-after-relaunch.txt
 test -s main-pid-after-relaunch.txt
 ! grep -q 'Toloo engine failed' after-relaunch-logcat.txt
 python3 - <<'PY'
+import base64
+import os
 import socket
 import time
+
+def upgrades():
+    sock = socket.create_connection(("127.0.0.1", 17701), timeout=2)
+    key = base64.b64encode(os.urandom(16)).decode()
+    request = (
+        "GET / HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n"
+    )
+    sock.sendall(request.encode())
+    response = sock.recv(4096)
+    sock.close()
+    return b" 101 " in response.split(b"\r\n", 1)[0]
 
 deadline = time.time() + 15
 while time.time() < deadline:
     try:
-        sock = socket.create_connection(("127.0.0.1", 17701), timeout=1)
-        sock.close()
-        time.sleep(1)
+        if upgrades():
+            time.sleep(1)
+            continue
+        print("relay stopped accepting upgrades after relaunch")
+        break
     except OSError:
-        print("relay stopped accepting after relaunch")
+        print("relay stopped accepting upgrades after relaunch")
         break
 else:
-    raise SystemExit("relay still accepts connections after relaunch")
+    raise SystemExit("relay still answers websocket upgrades after relaunch")
 PY
 adb shell am force-stop com.irandawn.toloo || true
