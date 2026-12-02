@@ -116,7 +116,10 @@ else:
 PY
 
 adb logcat -c || true
-adb shell am start -W -n com.irandawn.toloo/.TolooActivity | tee start-after-relay.txt
+adb shell am start -W -n com.irandawn.toloo/.TolooActivity \
+  -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+  -f 0x10008000 | tee start-after-relay.txt
+grep -q 'Activity: com.irandawn.toloo/.TolooActivity' start-after-relay.txt
 sleep 6
 for i in $(seq 1 15); do
   relay_pids > relay-pid-after-relaunch.txt
