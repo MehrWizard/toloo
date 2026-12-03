@@ -20,7 +20,6 @@ import {
 import { Sidebar } from "./components/Sidebar";
 import { FeedbackModal } from "./components/Modal";
 import { LockScreen } from "./components/LockScreen";
-import { TransferBanner } from "./components/TransferBanner";
 import { LogoIcon } from "./components/Icons";
 
 export default function App(): JSX.Element {
@@ -182,7 +181,6 @@ export default function App(): JSX.Element {
                     />
                 )}
             </Show>
-            <TransferBanner client={client} />
             <Show when={client.locked()}>
                 <LockScreen
                     client={client}

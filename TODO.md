@@ -90,27 +90,31 @@ git. Current remaining work, in priority order:
       hash or a stored-piece list for a blob hash. WebSocket JSON responses
       now use text frames. Covered by pool, handler, WebSocket, and HTTP
       transport tests.
-- [x] Native room file attachments: desktop/Android file pickers, 16 MiB cap,
-      256 KiB split + `blob.push` uploads over WS/HTTP, committed `room.blob`
-      metadata plus a referencing message, attachment cards in chat, and
-      verified download with a native save dialog. Engine round-trip and a
-      caged desktop UI smoke test pass; the Android SAF picker/save path builds
-      only in CI and remains covered by the device-validation item.
-- [x] Native encrypted DM/private blob attachments: a random per-file key
-      encrypts each 256 KiB piece with ChaCha20-Poly1305, `private.blob`
-      metadata carries the manifest/key/plain size, DM threads render the same
-      attachment cards, and download verifies/decrypts/saves. Private metadata
-      now syncs alongside messages; the encrypted round-trip is engine-tested.
+- [x] Text-only launch UI: the native and web clients expose text chat only;
+      attach buttons, attachment cards, and the transfer banner are removed.
+      Blob core/transport/engine/client APIs, metadata handling, and transport
+      tests remain for a future media UI.
+- [x] Native room file attachment plumbing: desktop/Android file pickers,
+      16 MiB cap, 256 KiB split + `blob.push` uploads over WS/HTTP, committed
+      `room.blob` metadata plus a referencing message, and verified download
+      with a native save dialog. Engine round-trip and the Android SAF path are
+      retained; the shipped UI is text-only, so attachment cards/save controls
+      are not exposed.
+- [x] Native encrypted DM/private blob attachment plumbing: a random per-file
+      key encrypts each 256 KiB piece with ChaCha20-Poly1305, `private.blob`
+      metadata carries the manifest/key/plain size, and download
+      verifies/decrypts/saves. Private metadata syncs alongside messages; the
+      encrypted round-trip is engine-tested. The shipped UI is text-only.
 - [x] Blob transfer polish: upload/download progress, cancellation, and
       resumable piece fetching across relays. `toloo-lib` has a shared
       `BlobTransferControl` wired through multi-relay upload and
       per-piece download, so pieces already fetched from one relay are kept
       when another relay supplies the remainder; cancellation is checked
-      between pieces. Native exposes a transfer snapshot plus cancel command
-      with a progress banner, and cancelled transfers abort without publishing
-      metadata. The browser client mirrors the same progress/cancel banner and
-      cross-relay fallback. Covered by relay-resume and cancellation transport
-      tests, engine tests, and the browser E2E.
+      between pieces. Native and browser clients expose transfer
+      snapshot/cancel APIs, and cancelled transfers abort without publishing
+      metadata. The shipped UI is text-only, so progress banners are not
+      shown. Covered by relay-resume and cancellation transport tests and
+      engine tests.
 - [x] Native background sync for non-active rooms and DMs: one room is synced
       incrementally per minute, and inactive DMs fetch private events once per
       minute; the active room/DM keep their 10-second cadence.
@@ -194,12 +198,11 @@ git. Current remaining work, in priority order:
       emoji reactions with a quick picker, applies only the original author's
       latest edit with an `edited` marker, updates sidebar previews, and
       persists both across reloads. Verified end-to-end in Chromium.
-- [x] Web client: blob upload/download UI. Binary WebSocket and HTTP/CORS
-      transfer paths, file picker, room and encrypted DM metadata, attachment
-      cards, verified piece download, and browser save work end-to-end. The
-      browser E2E uploads/downloads a room file over mixed WS/HTTP relays and
-      an encrypted DM file. Progress/cancel banners and cross-relay piece
-      fallback match the native client.
+- [x] Web client: blob upload/download implementation. Binary WebSocket and
+      HTTP/CORS transfer paths, room and encrypted DM metadata, verified piece
+      download, progress/cancel, and cross-relay fallback remain in the client
+      library. The shipped UI is text-only (see above), so the browser E2E now
+      covers room chat and encrypted DM text instead of media flows.
 - [x] Deployment CSP for `toloo-web`: production builds inject a
       scheme-paired CSP (`connect-src 'self' https: wss:` by default;
       `TOLOO_WEB_CSP_INSECURE=1` builds for HTTP/LAN use `http: ws:`). Scripts
@@ -232,7 +235,8 @@ git. Current remaining work, in priority order:
 - [x] Automated browser E2E tests: a dependency-free Chromium CDP harness
       starts the real CLI relay and two isolated browser profiles, then covers
       identity setup → relay configuration → room create/share → join → send →
-      key-holder commit → cross-client receipt. Runs in the core CI workflow
+      key-holder commit → cross-client receipt → encrypted DM text. It also
+      asserts the attachment UI is absent. Runs in the core CI workflow
       against an HTTP test build before the secure bundle is rebuilt.
 
 ## CI & Benchmarking (Complete)
@@ -449,8 +453,9 @@ unblock them.
   regressions but not for target-device numbers.
 - **Target-device benchmarks** — no representative older phone is available;
   device clouds do not expose a controllable benchmark/ADB harness.
-- **Real IME, SAF picker, notification-channel, rotation, and upgrade UX on
-  OEM builds** — these require a human on a physical Android device.
+- **Real IME, notification-channel, rotation, upgrade, and (when media UI
+  returns) SAF picker UX on OEM builds** — these require a human on a physical
+  Android device.
 - **Linux portal, macOS, and Windows file dialogs/notifications** — hosted
   runners are non-interactive desktops; the caged Linux UI session has no
   xdg-desktop-portal backend.

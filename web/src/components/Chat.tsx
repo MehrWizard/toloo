@@ -11,8 +11,6 @@ import {
 import type { Message, TolooClient } from "../lib/client";
 import type { RoomRecord } from "../lib/db";
 import { copyText, formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
-import { AttachButton } from "./AttachButton";
-import { AttachmentCard } from "./AttachmentCard";
 import { Avatar } from "./Avatar";
 import { DropdownMenu, menuPosition, type DropdownEntry } from "./Dropdown";
 import { ReactionPicker } from "./ReactionPicker";
@@ -824,26 +822,6 @@ export function Chat(props: {
                                                         </span>
                                                     </Show>
                                                     <div class="bubble">
-                                                        <Show when={message.attachment}>
-                                                            {(attachment) => (
-                                                                <AttachmentCard
-                                                                    attachment={attachment()}
-                                                                    onDownload={() =>
-                                                                        props.client.downloadRoomAttachment(
-                                                                            attachment(),
-                                                                        )
-                                                                    }
-                                                                    onError={(error) =>
-                                                                        props.client.notify(
-                                                                            error instanceof Error
-                                                                                ? error.message
-                                                                                : String(error),
-                                                                            "error",
-                                                                        )
-                                                                    }
-                                                                />
-                                                            )}
-                                                        </Show>
                                                         <span class="bubble-text">
                                                             {message.body}
                                                         </span>
@@ -1030,18 +1008,6 @@ export function Chat(props: {
                             >
                                 <EmojiIcon />
                             </button>
-                            <AttachButton
-                                disabled={sending() || editing() !== null}
-                                onFile={(file) => props.client.sendAttachment(file)}
-                                onError={(error) =>
-                                    props.client.notify(
-                                        error instanceof Error
-                                            ? error.message
-                                            : String(error),
-                                        "error",
-                                    )
-                                }
-                            />
                             <input
                                 ref={composerInput}
                                 type="text"

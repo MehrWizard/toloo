@@ -37,7 +37,6 @@ export const CopyIcon = icon("copy");
 export const EditIcon = icon("edit");
 export const EmojiIcon = icon("emoji");
 export const ExportIcon = icon("export");
-export const FileIcon = icon("file");
 export const FlagIcon = icon("flag");
 export const InboxIcon = icon("inbox");
 export const LockIcon = icon("lock");

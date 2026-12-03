@@ -7,8 +7,6 @@ import {
 } from "solid-js";
 import type { TolooClient } from "../lib/client";
 import { formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
-import { AttachButton } from "./AttachButton";
-import { AttachmentCard } from "./AttachmentCard";
 import { Avatar } from "./Avatar";
 import {
     ArrowLeftIcon,
@@ -151,26 +149,6 @@ export function DmThread(props: {
                                     </Show>
                                     <div class="message-stack">
                                         <div class="bubble">
-                                            <Show when={message.attachment}>
-                                                {(attachment) => (
-                                                    <AttachmentCard
-                                                        attachment={attachment()}
-                                                        onDownload={() =>
-                                                            props.client.downloadDmAttachment(
-                                                                attachment(),
-                                                            )
-                                                        }
-                                                        onError={(error) =>
-                                                            props.client.notify(
-                                                                error instanceof Error
-                                                                    ? error.message
-                                                                    : String(error),
-                                                                "error",
-                                                            )
-                                                        }
-                                                    />
-                                                )}
-                                            </Show>
                                             <span class="bubble-text">
                                                 {message.body}
                                             </span>
@@ -207,20 +185,6 @@ export function DmThread(props: {
                 >
                     <LockIcon size={16} />
                 </span>
-                <AttachButton
-                    disabled={sending()}
-                    onFile={(file) =>
-                        props.client.sendDmAttachment(props.peer, file)
-                    }
-                    onError={(error) =>
-                        props.client.notify(
-                            error instanceof Error
-                                ? error.message
-                                : String(error),
-                            "error",
-                        )
-                    }
-                />
                 <input
                     type="text"
                     placeholder="Encrypted message…"

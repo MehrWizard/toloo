@@ -1,17 +1,10 @@
-import {
-    existsSync,
-    mkdirSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     findChrome,
     launchClient,
-    poll,
     resolveCli,
     sleep,
     startRelay,
@@ -26,10 +19,7 @@ const PASSPHRASE = "toloo-e2e-passphrase";
 const ROOM = "E2E Room";
 const ALICE_TEXT = "Hello from Alice";
 const BOB_TEXT = "Hello from Bob";
-const ATTACHMENT_NAME = "e2e-note.txt";
-const ATTACHMENT_TEXT = "Toloo attachment E2E payload\n";
-const DM_ATTACHMENT_NAME = "e2e-dm.txt";
-const DM_ATTACHMENT_TEXT = "Toloo encrypted DM attachment E2E\n";
+const DM_TEXT = "Hello over the encrypted DM";
 const SYNC_BUTTON = '[aria-label="Sync room"]';
 const SYNC_IDLE = `(() => {
     const button = document.querySelector(${JSON.stringify(SYNC_BUTTON)});
@@ -105,26 +95,13 @@ async function sendMessage(page, text) {
     await page.waitForMessage(text, 25000);
 }
 
-async function attachFile(page, name, text) {
-    const bytes = [...new TextEncoder().encode(text)];
-    const attached = await page.evaluate(
-        `(() => {
-            const input = document.querySelector(".attachment-input");
-            if (!input) return false;
-            const file = new File([new Uint8Array(${JSON.stringify(bytes)})], ${JSON.stringify(name)}, { type: "text/plain" });
-            const transfer = new DataTransfer();
-            transfer.items.add(file);
-            input.files = transfer.files;
-            input.dispatchEvent(new Event("change", { bubbles: true }));
-            return true;
-        })()`,
-    );
-    if (!attached) throw new Error(`${page.name}: missing attachment input`);
+async function sendDm(page, text) {
+    await page.setValue('[aria-label="Private message"]', text);
     await page.wait(
-        `[...document.querySelectorAll(".attachment-name")].some((node) => node.textContent === ${JSON.stringify(name)})`,
-        "attachment card",
-        30000,
+        `!document.querySelector('[aria-label="Send private message"]')?.disabled`,
+        "DM send enabled",
     );
+    await page.click('[aria-label="Send private message"]');
 }
 
 async function identityKeys(page) {
@@ -184,29 +161,6 @@ async function syncDmUntil(page, expression, label, timeout = 30000) {
         await sleep(250);
     }
     throw new Error(`${page.name}: timed out waiting for ${label}`);
-}
-
-async function downloadAttachment(page, name, directory, expected) {
-    await page.cdp.send("Page.setDownloadBehavior", {
-        behavior: "allow",
-        downloadPath: directory,
-    });
-    const clicked = await page.evaluate(
-        `(() => {
-            const card = [...document.querySelectorAll(".attachment-card")]
-                .find((node) => node.querySelector(".attachment-name")?.textContent === ${JSON.stringify(name)});
-            if (!card) return false;
-            card.click();
-            return true;
-        })()`,
-    );
-    if (!clicked) throw new Error(`${page.name}: attachment card not found`);
-    const target = path.join(directory, name);
-    await poll(
-        () => existsSync(target) && readFileSync(target, "utf8") === expected,
-        30000,
-        `${page.name}: attachment download`,
-    );
 }
 
 async function readInvite(page) {
@@ -328,45 +282,26 @@ async function main() {
             );
         }
 
-        console.log("e2e: Alice uploads a room attachment");
-        await attachFile(alice.page, ATTACHMENT_NAME, ATTACHMENT_TEXT);
-        await syncUntil(
-            bob.page,
-            `[...document.querySelectorAll(".attachment-name")].some((node) => node.textContent === ${JSON.stringify(ATTACHMENT_NAME)})`,
-            "Bob to receive the attachment",
-        );
-        const downloadDir = path.join(workDir, "downloads");
-        mkdirSync(downloadDir, { recursive: true });
-        await downloadAttachment(
-            bob.page,
-            ATTACHMENT_NAME,
-            downloadDir,
-            ATTACHMENT_TEXT,
-        );
-
-        console.log("e2e: encrypted DM attachment");
+        console.log("e2e: encrypted DM message");
         const aliceKeys = await identityKeys(alice.page);
         const bobKeys = await identityKeys(bob.page);
         await addDmContact(bob.page, aliceKeys, "Alice E2E");
         await addDmContact(alice.page, bobKeys, "Bob E2E");
         await openDm(bob.page, "Alice E2E");
-        await attachFile(bob.page, DM_ATTACHMENT_NAME, DM_ATTACHMENT_TEXT);
+        await sendDm(bob.page, DM_TEXT);
         await openDm(alice.page, "Bob E2E");
         await syncDmUntil(
             alice.page,
-            `[...document.querySelectorAll(".attachment-name")].some((node) => node.textContent === ${JSON.stringify(DM_ATTACHMENT_NAME)})`,
-            "encrypted DM attachment",
-        );
-        const dmDownloadDir = path.join(workDir, "dm-downloads");
-        mkdirSync(dmDownloadDir, { recursive: true });
-        await downloadAttachment(
-            alice.page,
-            DM_ATTACHMENT_NAME,
-            dmDownloadDir,
-            DM_ATTACHMENT_TEXT,
+            `[...document.querySelectorAll(".bubble-text")].some((node) => node.textContent === ${JSON.stringify(DM_TEXT)})`,
+            "encrypted DM message",
         );
 
-        console.log("PASS browser E2E: identity → relay → chat → room and DM attachments");
+        const textOnly = await alice.page.evaluate(
+            `!document.querySelector(".attachment-card, .attachment-input, .composer-attach, .transfer-banner")`,
+        );
+        if (!textOnly) throw new Error("attachment UI is still present");
+
+        console.log("PASS browser E2E: identity → relay → chat → encrypted DM");
     } catch (error) {
         for (const client of [alice, bob]) {
             if (!client) continue;

@@ -81,7 +81,8 @@ dynamically.
 ## Browser E2E
 
 The end-to-end test covers identity setup, relay configuration, room
-create/share, join, send, key-holder commit, and cross-client receipt. It starts
+create/share, join, send, key-holder commit, cross-client receipt, and an
+encrypted DM text exchange. It also asserts the attachment UI is absent. It starts
 `toloo relay` and a static server itself; no external network is used. It
 requires Chrome/Chromium on `PATH` or `CHROME_BIN`, plus a built CLI and HTTP
 web bundle:
@@ -120,12 +121,12 @@ uploaded artifact.
   senders per emoji and use a quick picker; the protocol has no unreact event,
   so a sender's reaction cannot be removed. Edits apply only when signed by
   the original author, show an `edited` marker, and update room previews.
-  File attachments use the same blob transfer layer as the native client:
+  The client retains the same blob transfer layer as the native client:
   room files are split into pieces, encrypted DM files use a per-file
-  ChaCha20-Poly1305 key, and attachment cards download/verify before saving.
-  Transfers use binary WebSocket frames or HTTP octet-stream bodies, show a
-  progress banner with cancel, and keep fetched pieces while falling back
-  across relays.
+  ChaCha20-Poly1305 key, and downloads verify every piece. Transfers use
+  binary WebSocket frames or HTTP octet-stream bodies with progress, cancel,
+  and cross-relay fallback. The shipped UI is text-only and does not expose
+  attach buttons, attachment cards, or the transfer banner.
 - Production builds install a service worker that precaches the app shell
   (HTML, JS, CSS, wasm, icons) in a content-hashed cache. Offline reloads open
   the UI and local IndexedDB data; relay syncs resume when connectivity

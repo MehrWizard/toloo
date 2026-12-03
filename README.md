@@ -167,7 +167,7 @@ toloo-core  ←  toloo-lib  ←  toloo-cli
   current.
 - **Releases are `v0.1.N` tags.** Pushing a tag runs
   `.github/workflows/release.yml`; every release asset name includes the
-  version (for example `toloo-app-0.1.13-linux-x86_64`).
+  version (for example `toloo-app-0.1.14-linux-x86_64`).
 
 ---
 
@@ -506,9 +506,11 @@ Slint event-loop thread.
 The native engine can later host a relay in-process; the browser client cannot.
 A browser node connects to an external relay, while the Toloo app can use
 native transports, self-signed TLS pinning, and OS storage. The app supports
-room file attachments and encrypted DM attachments up to 16 MiB using the
-shared blob transfer path; transfers report progress, can be cancelled, and
-downloads keep fetched pieces while falling back across relays.
+a blob transfer layer for room files and encrypted DM attachments up to
+16 MiB; transfers report progress, can be cancelled, and downloads keep
+fetched pieces while falling back across relays. The shipped UI is text-only:
+the attach buttons, attachment cards, and transfer banner are not exposed
+while media UX is out of scope.
 
 ### Browser (wasm)
 
@@ -522,9 +524,9 @@ client; rooms whose key lives in the browser are committed by that tab while it
 is open. Production builds register a generated service worker that precaches
 the shell (including wasm and icons), so the client and local IndexedDB data
 still open when the network is unavailable. Room and encrypted DM file
-attachments use the same blob transfer endpoints and wasm crypto as the native
-client; downloads verify every piece before saving, with progress/cancel and
-cross-relay piece fallback.
+attachments retain the same blob transfer endpoints and wasm crypto as the
+native client, but the shipped web UI is text-only and does not expose attach
+buttons or attachment cards.
 
 ```
 ┌────────────────────┐       wss:// or https://      ┌──────────────┐

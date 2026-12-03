@@ -72,16 +72,14 @@ to support self-signed relays and still needs a per-relay pinning policy.
 - SOCKS5 routing is configurable in Settings as `host:port` or
   `socks5://host:port`. It uses a no-auth CONNECT and applies to both
   WebSocket and HTTP(S) relay connections.
-- Room attachments support files up to 16 MiB. Files are split into 256 KiB
-  pieces, uploaded to configured relays with signed `blob.push` frames, then
-  referenced by committed `room.blob` metadata and a chat message. Attachment
-  cards download all pieces, verify them, and open the native save dialog.
-  Direct-message attachments use the same transfer path with a random
-  per-file ChaCha20-Poly1305 key; pieces are encrypted independently and the
-  `private.blob` metadata carries the key and original size. Download verifies
-  each piece, decrypts, and saves through the same dialog. Uploads and
-  downloads show a progress banner with cancel; downloads retain pieces
-  already fetched while falling back piece-by-piece across configured relays.
+- The engine and transport support room files and encrypted DM attachments up
+  to 16 MiB. Files are split into 256 KiB pieces, uploaded with signed
+  `blob.push` frames, and referenced by `room.blob`/`private.blob` metadata.
+  Direct-message pieces use a random per-file ChaCha20-Poly1305 key; download
+  verifies and decrypts each piece. Transfers support progress, cancellation,
+  and cross-relay piece fallback. The shipped Slint UI is text-only: attach
+  buttons, attachment cards, and the transfer banner are not exposed while
+  media UX is out of scope.
 
 ## Android releases
 
