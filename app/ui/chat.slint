@@ -73,6 +73,7 @@ export component ChatPane inherits Rectangle {
     private property <int> new-message-count: 0;
     private property <string> editing-eid: "";
     private property <[string]> quick-reactions: ["👍", "❤️", "😂", "🎉", "🔥"];
+    private property <bool> composer-focused: input-field.focused;
     private property <length> observed-scroll: messages-scroll.content-y;
     private property <bool> at-bottom: messages-scroll.content-height <= messages-scroll.height + 1px
         || messages-scroll.content-y <= messages-scroll.height - messages-scroll.content-height + 32px;
@@ -159,10 +160,10 @@ export component ChatPane inherits Rectangle {
         }
     }
 
-    changed input-field.focused => {
+    changed composer-focused => {
         // The emoji panel replaces the keyboard; focusing the field switches
         // back to typing and closes the panel.
-        if (input-field.focused && root.emoji-open) {
+        if (root.composer-focused && root.emoji-open) {
             root.emoji-open = false;
         }
     }
