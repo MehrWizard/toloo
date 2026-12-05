@@ -156,12 +156,14 @@ export component AppWindow inherits Window {
     private property <length> inset-bottom: root.safe-area-insets.bottom;
     private property <length> keyboard-height: root.virtual-keyboard-size.height > 0px
         ? root.virtual-keyboard-size.height : 0px;
-    private property <length> last-keyboard-height: 0px;
-    private property <length> emoji-panel-height: root.last-keyboard-height > 0px
-        ? root.last-keyboard-height : 320px;
-    private property <length> emoji-inset: root.emoji-open ? root.emoji-panel-height : 0px;
-    private property <length> bottom-inset: max(root.inset-bottom,
-        max(root.keyboard-height, root.emoji-inset));
+    // Keep the emoji panel independent of transient IME animation frames.
+    // On some Android versions virtual-keyboard-size reports only the
+    // navigation-bar inset while the keyboard is hidden, which used to
+    // collapse this panel to its 1px border.
+    private property <length> emoji-panel-height: min(340px, max(220px, root.height * 0.4));
+    private property <length> bottom-inset: root.emoji-open
+        ? root.emoji-panel-height + root.inset-bottom
+        : max(root.inset-bottom, root.keyboard-height);
     private property <length> content-height: root.height - root.inset-top
         - root.bottom-inset;
     private property <bool> can-back: root.feedback-open || root.sheet != 0
@@ -180,12 +182,6 @@ export component AppWindow inherits Window {
         "🤒", "🤕", "🤑", "🤠", "😈", "👿", "👻", "💀",
         "🤖", "💩", "😺", "😸", "😹", "😻", "😼", "😽"
     ];
-
-    changed keyboard-height => {
-        if (root.keyboard-height > 0px) {
-            root.last-keyboard-height = root.keyboard-height;
-        }
-    }
 
     changed emoji-open => {
         if (root.emoji-open) {
@@ -520,7 +516,10 @@ export component AppWindow inherits Window {
 
                 FlexboxLayout {
                     width: 100%;
-                    padding: 8px;
+                    padding-left: 8px;
+                    padding-top: 8px;
+                    padding-right: 8px;
+                    padding-bottom: root.phone ? 8px + root.inset-bottom : 8px;
                     spacing: 4px;
                     flex-wrap: wrap;
                     alignment: start;
