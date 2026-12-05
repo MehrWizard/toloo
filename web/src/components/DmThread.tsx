@@ -3,13 +3,18 @@ import {
     Show,
     createEffect,
     createSignal,
+    onCleanup,
+    onMount,
+    untrack,
     type JSX,
 } from "solid-js";
 import type { TolooClient } from "../lib/client";
+import { EMOJIS } from "../lib/emoji";
 import { formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
 import { Avatar } from "./Avatar";
 import {
     ArrowLeftIcon,
+    EmojiIcon,
     LockIcon,
     SendIcon,
     SyncIcon,
@@ -23,7 +28,14 @@ export function DmThread(props: {
     const [draft, setDraft] = createSignal("");
     const [sending, setSending] = createSignal(false);
     const [syncing, setSyncing] = createSignal(false);
+    const [stickToBottom, setStickToBottom] = createSignal(true);
+    const [newMessages, setNewMessages] = createSignal(0);
+    const [emojiOpen, setEmojiOpen] = createSignal(false);
+    const [emojiHeight, setEmojiHeight] = createSignal(300);
     let scrollArea: HTMLDivElement | undefined;
+    let composerInput: HTMLInputElement | undefined;
+    let previousCount = 0;
+    let previousPeer = "";
 
     const contact = () =>
         props.client.activeDmContact() ??
@@ -48,6 +60,7 @@ export function DmThread(props: {
         try {
             await props.client.sendDm(props.peer, body);
             setDraft("");
+            jumpToBottom();
         } catch (error) {
             props.client.notify(
                 error instanceof Error ? error.message : String(error),
@@ -55,13 +68,107 @@ export function DmThread(props: {
             );
         } finally {
             setSending(false);
+            composerInput?.focus();
         }
     }
 
-    createEffect(() => {
-        props.client.activeDmMessages();
+    function scrollToBottom(): void {
         queueMicrotask(() => {
-            if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
+            if (scrollArea) {
+                scrollArea.scrollTop = scrollArea.scrollHeight;
+            }
+        });
+    }
+
+    function handleMessageScroll(): void {
+        if (!scrollArea) return;
+        const atBottom =
+            scrollArea.scrollHeight -
+                scrollArea.scrollTop -
+                scrollArea.clientHeight <
+            32;
+        setStickToBottom(atBottom);
+        if (atBottom) setNewMessages(0);
+    }
+
+    function jumpToBottom(): void {
+        setStickToBottom(true);
+        setNewMessages(0);
+        scrollToBottom();
+    }
+
+    function rememberKeyboardHeight(): void {
+        const viewport = window.visualViewport;
+        if (!viewport) return;
+        const keyboard = window.innerHeight - viewport.height;
+        if (keyboard > 140) {
+            setEmojiHeight(
+                Math.min(Math.round(keyboard), Math.round(window.innerHeight * 0.6)),
+            );
+        }
+    }
+
+    function closeEmoji(focusComposer = true): void {
+        if (!emojiOpen()) return;
+        setEmojiOpen(false);
+        if (focusComposer) composerInput?.focus();
+    }
+
+    function toggleEmoji(): void {
+        if (emojiOpen()) {
+            closeEmoji();
+            return;
+        }
+        rememberKeyboardHeight();
+        composerInput?.blur();
+        setEmojiOpen(true);
+    }
+
+    function insertEmoji(emoji: string): void {
+        const input = composerInput;
+        const value = draft();
+        const start = input?.selectionStart ?? value.length;
+        const end = input?.selectionEnd ?? start;
+        setDraft(value.slice(0, start) + emoji + value.slice(end));
+        if (input) {
+            queueMicrotask(() => {
+                const cursor = start + emoji.length;
+                input.setSelectionRange(cursor, cursor);
+            });
+        }
+    }
+
+    onMount(() => {
+        window.visualViewport?.addEventListener("resize", rememberKeyboardHeight);
+    });
+    onCleanup(() => {
+        window.visualViewport?.removeEventListener(
+            "resize",
+            rememberKeyboardHeight,
+        );
+    });
+
+    createEffect(() => {
+        const peer = props.peer;
+        const count = props.client.activeDmMessages().length;
+        untrack(() => {
+            if (peer !== previousPeer) {
+                previousPeer = peer;
+                previousCount = count;
+                setDraft("");
+                setNewMessages(0);
+                setStickToBottom(true);
+                scrollToBottom();
+                return;
+            }
+            if (count > previousCount) {
+                if (stickToBottom()) {
+                    scrollToBottom();
+                } else {
+                    setNewMessages((value) => value + count - previousCount);
+                }
+            }
+            previousCount = count;
         });
     });
 
@@ -101,7 +208,11 @@ export function DmThread(props: {
                 </div>
             </header>
 
-            <div class="message-scroll" ref={scrollArea}>
+            <div
+                class="message-scroll"
+                ref={scrollArea}
+                onScroll={handleMessageScroll}
+            >
                 <Show
                     when={props.client.activeDmMessages().length > 0}
                     fallback={
@@ -126,6 +237,12 @@ export function DmThread(props: {
                                 !newDay() &&
                                 previous()?.mine === message.mine;
                             return (
+                                <>
+                                <Show when={newDay()}>
+                                    <div class="day-separator">
+                                        <span>{formatDay(message.ts)}</span>
+                                    </div>
+                                </Show>
                                 <article
                                     class="message"
                                     classList={{
@@ -154,9 +271,7 @@ export function DmThread(props: {
                                             </span>
                                             <div class="bubble-meta">
                                                 <span class="bubble-clock">
-                                                    {newDay()
-                                                        ? `${formatDay(message.ts)} · ${formatTime(message.ts)}`
-                                                        : formatTime(message.ts)}
+                                                    {formatTime(message.ts)}
                                                 </span>
                                                 <Show when={message.mine}>
                                                     <span
@@ -171,13 +286,30 @@ export function DmThread(props: {
                                         </div>
                                     </div>
                                 </article>
+                                </>
                             );
                         }}
                     </For>
                 </Show>
             </div>
 
-            <form class="composer" onSubmit={(event) => void send(event)}>
+            <Show when={newMessages() > 0}>
+                <button
+                    type="button"
+                    class="new-message-pill"
+                    onClick={jumpToBottom}
+                >
+                    {newMessages() === 1
+                        ? "1 new message"
+                        : `${newMessages()} new messages`}
+                </button>
+            </Show>
+
+            <form
+                class="composer"
+                classList={{ "with-emoji": emojiOpen() }}
+                onSubmit={(event) => void send(event)}
+            >
                 <span
                     class="composer-lock"
                     title="End-to-end encrypted"
@@ -185,7 +317,19 @@ export function DmThread(props: {
                 >
                     <LockIcon size={16} />
                 </span>
+                <button
+                    type="button"
+                    class="icon-button composer-emoji"
+                    classList={{ active: emojiOpen() }}
+                    aria-label="Emoji"
+                    aria-expanded={emojiOpen()}
+                    title="Emoji"
+                    onClick={toggleEmoji}
+                >
+                    <EmojiIcon />
+                </button>
                 <input
+                    ref={composerInput}
                     type="text"
                     placeholder="Encrypted message…"
                     aria-label="Private message"
@@ -203,6 +347,28 @@ export function DmThread(props: {
                     <SendIcon />
                 </button>
             </form>
+            <Show when={emojiOpen()}>
+                <div
+                    class="emoji-keyboard"
+                    style={{ height: `${emojiHeight()}px` }}
+                    role="group"
+                    aria-label="Emoji keyboard"
+                >
+                    <div class="emoji-keyboard-grid">
+                        <For each={EMOJIS}>
+                            {(emoji) => (
+                                <button
+                                    type="button"
+                                    class="emoji-key"
+                                    onClick={() => insertEmoji(emoji)}
+                                >
+                                    {emoji}
+                                </button>
+                            )}
+                        </For>
+                    </div>
+                </div>
+            </Show>
         </section>
     );
 }

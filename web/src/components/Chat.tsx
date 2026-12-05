@@ -10,6 +10,7 @@ import {
 } from "solid-js";
 import type { Message, TolooClient } from "../lib/client";
 import type { RoomRecord } from "../lib/db";
+import { EMOJIS } from "../lib/emoji";
 import { copyText, formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
 import { Avatar } from "./Avatar";
 import { DropdownMenu, menuPosition, type DropdownEntry } from "./Dropdown";
@@ -34,20 +35,6 @@ import {
     UserIcon,
 } from "./Icons";
 
-const EMOJIS = [
-    "😀", "😂", "😊", "😍", "🤔", "😎", "😢", "😡",
-    "👍", "👎", "🙏", "👏", "💪", "🤝", "👋", "❤️",
-    "🔥", "✨", "🎉", "💯", "🌙", "☀️", "🌱", "🍀",
-    "🍕", "☕", "🎵", "📎", "✅", "❌", "🔒", "🔗",
-    "😅", "🤣", "🙂", "🙃", "😉", "😇", "🥰", "😘",
-    "😋", "😜", "🤪", "🤗", "🤫", "🤭", "😴", "🤤",
-    "🥳", "😏", "😒", "😞", "😔", "😟", "😕", "🙁",
-    "😣", "😖", "😫", "😩", "🥺", "😭", "😤", "😠",
-    "🤬", "😱", "😨", "😰", "😥", "😓", "🤯", "😳",
-    "🥵", "🥶", "😵", "🤐", "🤢", "🤮", "🤧", "😷",
-    "🤒", "🤕", "🤑", "🤠", "😈", "👿", "👻", "💀",
-    "🤖", "💩", "😺", "😸", "😹", "😻", "😼", "😽",
-];
 
 export function Chat(props: {
     client: TolooClient;
@@ -472,6 +459,20 @@ export function Chat(props: {
         setEmojiOpen(true);
     }
 
+    function insertEmoji(emoji: string): void {
+        const input = composerInput;
+        const value = draft();
+        const start = input?.selectionStart ?? value.length;
+        const end = input?.selectionEnd ?? start;
+        setDraft(value.slice(0, start) + emoji + value.slice(end));
+        if (input) {
+            queueMicrotask(() => {
+                const cursor = start + emoji.length;
+                input.setSelectionRange(cursor, cursor);
+            });
+        }
+    }
+
     function onDocumentKeyDown(event: KeyboardEvent): void {
         if (event.key !== "Escape") return;
         if (editing()) {
@@ -522,16 +523,76 @@ export function Chat(props: {
             clearSelection();
             setEmojiOpen(false);
             setReactionMenu(null);
+            setMessageMenu(null);
+            setRoomMenu(null);
             if (editing()) cancelEdit();
         });
     });
 
-    createEffect(() => {
-        const count = props.client.messages().length;
-        const pub = props.client.activePub();
-        if (!count && !pub) return;
+    const [stickToBottom, setStickToBottom] = createSignal(true);
+    const [newMessages, setNewMessages] = createSignal(0);
+    let previousCount = 0;
+    let previousKey = "";
+
+    function scrollToBottom(): void {
         queueMicrotask(() => {
-            if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
+            if (scrollArea) {
+                scrollArea.scrollTop = scrollArea.scrollHeight;
+            }
+        });
+    }
+
+    function markReadIfAtBottom(): void {
+        if (!stickToBottom()) return;
+        const pub = props.client.activePub();
+        const latest = props.client.messages().at(-1);
+        if (pub && latest) void props.client.markRoomRead(pub, latest.ts);
+    }
+
+    function handleMessageScroll(): void {
+        if (!scrollArea) return;
+        const atBottom =
+            scrollArea.scrollHeight -
+                scrollArea.scrollTop -
+                scrollArea.clientHeight <
+            32;
+        setStickToBottom(atBottom);
+        if (atBottom) {
+            setNewMessages(0);
+            markReadIfAtBottom();
+        }
+        if (messageMenu()) setMessageMenu(null);
+    }
+
+    function jumpToBottom(): void {
+        setStickToBottom(true);
+        setNewMessages(0);
+        scrollToBottom();
+        markReadIfAtBottom();
+    }
+
+    createEffect(() => {
+        const key = props.client.activePub() ?? "";
+        const count = props.client.messages().length;
+        untrack(() => {
+            if (key !== previousKey) {
+                previousKey = key;
+                previousCount = count;
+                setNewMessages(0);
+                setStickToBottom(true);
+                scrollToBottom();
+                queueMicrotask(markReadIfAtBottom);
+                return;
+            }
+            if (count > previousCount) {
+                if (stickToBottom()) {
+                    scrollToBottom();
+                    markReadIfAtBottom();
+                } else {
+                    setNewMessages((value) => value + count - previousCount);
+                }
+            }
+            previousCount = count;
         });
     });
 
@@ -556,11 +617,13 @@ export function Chat(props: {
             } else {
                 await props.client.sendMessage(body);
                 setDraft("");
+                jumpToBottom();
             }
         } catch {
             // The client reports relay failures through the status bar.
         } finally {
             setSending(false);
+            composerInput?.focus();
         }
     }
 
@@ -707,7 +770,11 @@ export function Chat(props: {
             >
                 {(current) => (
                     <>
-                        <div class="message-scroll" ref={scrollArea}>
+                        <div
+                            class="message-scroll"
+                            ref={scrollArea}
+                            onScroll={handleMessageScroll}
+                        >
                             <Show
                                 when={props.client.messages().length > 0}
                                 fallback={
@@ -741,6 +808,14 @@ export function Chat(props: {
                                                 ? "sent"
                                                 : "sending";
                                         return (
+                                            <>
+                                                <Show when={newDay()}>
+                                                    <div class="day-separator">
+                                                        <span>
+                                                            {formatDay(message.ts)}
+                                                        </span>
+                                                    </div>
+                                                </Show>
                                             <article
                                                 class="message"
                                                 data-message-eid={message.eid}
@@ -835,11 +910,9 @@ export function Chat(props: {
                                                                 </span>
                                                             </Show>
                                                             <span class="bubble-clock">
-                                                                {newDay()
-                                                                    ? `${formatDay(message.ts)} · ${formatTime(message.ts)}`
-                                                                    : formatTime(
-                                                                          message.ts,
-                                                                      )}
+                                                                {formatTime(
+                                                                    message.ts,
+                                                                )}
                                                             </span>
                                                             <Show
                                                                 when={
@@ -968,11 +1041,24 @@ export function Chat(props: {
                                                     </span>
                                                 </Show>
                                             </article>
+                                            </>
                                         );
                                     }}
                                 </For>
                             </Show>
                         </div>
+
+                        <Show when={newMessages() > 0}>
+                            <button
+                                type="button"
+                                class="new-message-pill"
+                                onClick={jumpToBottom}
+                            >
+                                {newMessages() === 1
+                                    ? "1 new message"
+                                    : `${newMessages()} new messages`}
+                            </button>
+                        </Show>
 
                         <Show when={editing()}>
                             <div class="edit-banner">
@@ -994,6 +1080,7 @@ export function Chat(props: {
                             classList={{
                                 "with-emoji": emojiOpen(),
                                 editing: editing() !== null,
+                                sending: sending(),
                             }}
                             onSubmit={(event) => void send(event)}
                         >
@@ -1056,11 +1143,7 @@ export function Chat(props: {
                                             <button
                                                 type="button"
                                                 class="emoji-key"
-                                                onClick={() =>
-                                                    setDraft(
-                                                        (value) => value + emoji,
-                                                    )
-                                                }
+                                                onClick={() => insertEmoji(emoji)}
                                             >
                                                 {emoji}
                                             </button>

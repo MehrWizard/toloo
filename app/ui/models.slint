@@ -24,6 +24,12 @@ export struct DmRow {
     selected: bool,
 }
 
+export struct ReactionRow {
+    emoji: string,
+    count: int,
+    mine: bool,
+}
+
 export struct MessageRow {
     eid: string,
     author: string,
@@ -39,6 +45,8 @@ export struct MessageRow {
     day-label: string,
     new-day: bool,
     grouped: bool,
+    edited: bool,
+    reactions: [ReactionRow],
     attachment-hash: string,
     attachment-name: string,
     attachment-mime: string,

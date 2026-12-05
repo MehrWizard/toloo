@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,8 +18,9 @@ use toloo_lib::discovery;
 use toloo_lib::envelope::{depth, innermost, wrap_commit, wrap_private_ack};
 use toloo_lib::events::{
     make_private_blob_with_pair_key, make_private_message_with_pair_key, make_room_blob,
-    make_room_create, make_room_delete, make_room_flag, make_room_join, make_room_leave,
-    make_room_message, make_room_update, make_side_attestation, BlobManifest,
+    make_room_create, make_room_delete, make_room_edit, make_room_flag, make_room_join,
+    make_room_leave, make_room_message, make_room_react, make_room_update, make_side_attestation,
+    BlobManifest,
 };
 use toloo_lib::ids::eid;
 use toloo_lib::keystore::{self, EncryptedKey};
@@ -36,7 +37,7 @@ use crate::platform;
 use crate::pool_lock::PoolLock;
 use crate::relay_host::RelayHostConfig;
 
-const SYNC_INTERVAL: Duration = Duration::from_secs(10);
+const SYNC_INTERVAL: Duration = Duration::from_secs(3);
 const BACKGROUND_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 const RETENTION_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_VISIBLE_MESSAGES: usize = 300;
@@ -192,6 +193,16 @@ pub enum Command {
         room_id: String,
         target: String,
     },
+    ReactMessage {
+        room_id: String,
+        target: String,
+        emoji: String,
+    },
+    EditMessage {
+        room_id: String,
+        target: String,
+        body: String,
+    },
     FlagMessage {
         room_id: String,
         target: String,
@@ -246,6 +257,8 @@ pub enum Command {
 
 #[derive(Debug, Clone)]
 pub struct Snapshot {
+    pub revision: u64,
+    pub active_key: String,
     pub has_identity: bool,
     pub identity_label: String,
     pub identity_initial: String,
@@ -335,10 +348,118 @@ pub struct MessageView {
     pub day_label: String,
     pub new_day: bool,
     pub grouped: bool,
+    pub edited: bool,
+    pub reactions: Vec<ReactionView>,
     pub attachment_hash: String,
     pub attachment_name: String,
     pub attachment_mime: String,
     pub attachment_size: String,
+}
+
+#[derive(Debug)]
+enum PublishKind {
+    RoomCreated,
+    Join,
+    Rename,
+    Leave,
+    Message { eid: String },
+    Reaction,
+    Edit,
+    Delete,
+    Flag { category: String },
+    Commit { count: usize },
+    Other,
+}
+
+#[derive(Debug)]
+enum NetScope {
+    RoomSync { room_id: String, announce: bool },
+    PrivateSync { announce: bool },
+    PrivatePublish,
+    Publish { room_id: String, kind: PublishKind },
+}
+
+struct NetJob {
+    scope: NetScope,
+    offers: Vec<Envelope>,
+    want_rooms: Vec<WantRoom>,
+    types: Vec<String>,
+    relays: Vec<String>,
+    node: LocalNode,
+    socks5: Option<String>,
+    timeout: Duration,
+}
+
+struct NetRelayResult {
+    relay: String,
+    result: std::result::Result<Vec<Envelope>, String>,
+}
+
+struct NetResult {
+    scope: NetScope,
+    results: Vec<NetRelayResult>,
+}
+
+enum EngineEvent {
+    Command(Command),
+    Net(NetResult),
+    Shutdown,
+}
+
+fn run_net_worker(jobs: Receiver<NetJob>, events: Sender<EngineEvent>) {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    while let Ok(job) = jobs.recv() {
+        let proxy = job
+            .socks5
+            .as_deref()
+            .and_then(|value| Socks5Proxy::parse(value).ok());
+        let mut results = Vec::new();
+        for relay in job.relays {
+            let config = PoolExchangeConfig {
+                offer: job.offers.clone(),
+                want_rooms: job.want_rooms.clone(),
+                types: job.types.clone(),
+                proxy: proxy.clone(),
+                timeout: Some(job.timeout),
+            };
+            let result = runtime.block_on(pool_exchange(
+                &relay,
+                &job.node,
+                config,
+                TlsVerify::AcceptAny,
+            ));
+            results.push(NetRelayResult {
+                relay,
+                result: result.map_err(|error| format!("{error:#}")),
+            });
+        }
+        if events
+            .send(EngineEvent::Net(NetResult {
+                scope: job.scope,
+                results,
+            }))
+            .is_err()
+        {
+            break;
+        }
+    }
+}
+
+enum ExchangeDispatch {
+    Queued,
+    Synced,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReactionView {
+    pub emoji: String,
+    pub count: i32,
+    pub mine: bool,
 }
 
 #[derive(Clone)]
@@ -391,6 +512,8 @@ struct DmThread {
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
+            revision: 0,
+            active_key: String::new(),
             has_identity: false,
             identity_label: "No identity".to_owned(),
             identity_initial: "?".to_owned(),
@@ -506,6 +629,7 @@ struct Engine {
     export_kind: String,
     search: String,
     last_outgoing_ts: u64,
+    failed_messages: HashSet<String>,
     sync_cursors: HashMap<String, u64>,
     background_sync_index: usize,
     last_background_sync: Instant,
@@ -519,7 +643,12 @@ struct Engine {
     dm_blobs: HashMap<String, DmBlobMeta>,
     dm_threads: HashMap<String, DmThread>,
     active_dm: Option<String>,
+    revision: u64,
     host: Option<HostHandle>,
+    updates: Option<Sender<Snapshot>>,
+    net_tx: Option<Sender<NetJob>>,
+    room_syncs_inflight: HashSet<String>,
+    private_sync_inflight: bool,
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     relay_service_config: Option<String>,
     passphrase: Option<String>,
@@ -566,6 +695,8 @@ fn config_snapshot(
         count => format!("{count} relays"),
     };
     Snapshot {
+        revision: 0,
+        active_key: config.active.clone().unwrap_or_default(),
         has_identity: config.identity.is_some(),
         identity_label: node_pub
             .as_deref()
@@ -709,6 +840,7 @@ impl Engine {
             export_kind: String::new(),
             search: String::new(),
             last_outgoing_ts: 0,
+            failed_messages: HashSet::new(),
             sync_cursors: HashMap::new(),
             background_sync_index: 0,
             last_background_sync: Instant::now(),
@@ -722,7 +854,12 @@ impl Engine {
             dm_blobs: HashMap::new(),
             dm_threads: HashMap::new(),
             active_dm: None,
+            revision: 0,
             host: None,
+            updates: None,
+            net_tx: None,
+            room_syncs_inflight: HashSet::new(),
+            private_sync_inflight: false,
             relay_service_config: None,
             passphrase: None,
             locked,
@@ -972,17 +1109,77 @@ impl Engine {
                 }
             }
         }
+        let mut edits: HashMap<String, HashMap<String, (u8, u64, String, String)>> = HashMap::new();
+        let mut reaction_data: HashMap<String, HashMap<String, (HashSet<String>, u64)>> =
+            HashMap::new();
+        for entry in &entries {
+            let inner = innermost(&entry.env);
+            if blocked.contains(&inner.d.n) {
+                continue;
+            }
+            let Some(content) = inner.d.c.as_ref() else {
+                continue;
+            };
+            match inner.d.t.as_str() {
+                "room.edit" => {
+                    let Some(target) = content.get("target").and_then(|value| value.as_str())
+                    else {
+                        continue;
+                    };
+                    let Some(body) = content.get("body").and_then(|value| value.as_str()) else {
+                        continue;
+                    };
+                    let candidate = (
+                        depth(&entry.env),
+                        inner.d.ts,
+                        eid(&entry.env),
+                        body.to_owned(),
+                    );
+                    let by_signer = edits.entry(target.to_owned()).or_default();
+                    let replace = by_signer
+                        .get(&inner.d.n)
+                        .map(|current| {
+                            (candidate.0, candidate.1, &candidate.2)
+                                > (current.0, current.1, &current.2)
+                        })
+                        .unwrap_or(true);
+                    if replace {
+                        by_signer.insert(inner.d.n.clone(), candidate);
+                    }
+                }
+                "room.react" => {
+                    let Some(target) = content.get("target").and_then(|value| value.as_str())
+                    else {
+                        continue;
+                    };
+                    let Some(emoji) = content.get("emoji").and_then(|value| value.as_str()) else {
+                        continue;
+                    };
+                    let by_emoji = reaction_data.entry(target.to_owned()).or_default();
+                    let reaction = by_emoji
+                        .entry(emoji.to_owned())
+                        .or_insert_with(|| (HashSet::new(), inner.d.ts));
+                    reaction.0.insert(inner.d.n.clone());
+                }
+                _ => {}
+            }
+        }
         let mut best: HashMap<String, (u8, MessageView, u64)> = HashMap::new();
         for entry in entries {
             let inner = innermost(&entry.env);
             if inner.d.t != "room.message" || blocked.contains(&inner.d.n) {
                 continue;
             }
-            let body = message_body(&inner);
             let event_id = eid(&entry.env);
             if deleted.contains(&event_id) {
                 continue;
             }
+            let applied_edit = edits
+                .get(&event_id)
+                .and_then(|by_signer| by_signer.get(&inner.d.n));
+            let body = applied_edit
+                .map(|(_, _, _, body)| body.clone())
+                .unwrap_or_else(|| message_body(&inner));
             let layer = depth(&entry.env);
             let key = message_key(&inner.d.n, inner.d.ts, &body);
             let attachment = inner
@@ -994,6 +1191,7 @@ impl Engine {
                 .and_then(|ids| ids.first())
                 .and_then(|id| id.as_str())
                 .and_then(|id| blobs.get(id));
+            let failed = self.failed_messages.contains(&event_id);
             let view = MessageView {
                 eid: event_id,
                 author: short_key(&inner.d.n),
@@ -1003,7 +1201,9 @@ impl Engine {
                 clock: clock(inner.d.ts),
                 mine: node_pub == Some(inner.d.n.as_str()),
                 committed: layer >= 2,
-                status: if layer >= 2 {
+                status: if failed {
+                    "failed".to_owned()
+                } else if layer >= 2 {
                     "sent".to_owned()
                 } else {
                     "sending".to_owned()
@@ -1011,6 +1211,8 @@ impl Engine {
                 day_label: day_label(inner.d.ts),
                 new_day: false,
                 grouped: false,
+                edited: applied_edit.is_some(),
+                reactions: Vec::new(),
                 attachment_hash: attachment.map(|value| value.0.clone()).unwrap_or_default(),
                 attachment_name: attachment.map(|value| value.1.clone()).unwrap_or_default(),
                 attachment_mime: attachment.map(|value| value.2.clone()).unwrap_or_default(),
@@ -1031,6 +1233,27 @@ impl Engine {
         let mut ordered: Vec<(u64, MessageView)> =
             best.into_values().map(|(_, view, ts)| (ts, view)).collect();
         ordered.sort_by_key(|(ts, _)| *ts);
+        for (_, view) in &mut ordered {
+            let Some(by_emoji) = reaction_data.get(&view.eid) else {
+                continue;
+            };
+            let mut reactions: Vec<(String, i32, bool, u64)> = by_emoji
+                .iter()
+                .map(|(emoji, (authors, first_ts))| {
+                    (
+                        emoji.clone(),
+                        authors.len() as i32,
+                        node_pub.is_some_and(|node| authors.contains(node)),
+                        *first_ts,
+                    )
+                })
+                .collect();
+            reactions.sort_by(|a, b| b.1.cmp(&a.1).then(a.3.cmp(&b.3)).then(a.0.cmp(&b.0)));
+            view.reactions = reactions
+                .into_iter()
+                .map(|(emoji, count, mine, _)| ReactionView { emoji, count, mine })
+                .collect();
+        }
         let skip = ordered.len().saturating_sub(MAX_VISIBLE_MESSAGES);
         let mut previous_day = String::new();
         let mut previous_author = String::new();
@@ -1131,6 +1354,16 @@ impl Engine {
             Command::ExportInvite(room_id) => self.export_invite(&room_id),
             Command::ExportMessages(room_id) => self.export_messages(&room_id),
             Command::DeleteMessage { room_id, target } => self.delete_message(&room_id, &target),
+            Command::ReactMessage {
+                room_id,
+                target,
+                emoji,
+            } => self.react_message(&room_id, &target, &emoji),
+            Command::EditMessage {
+                room_id,
+                target,
+                body,
+            } => self.edit_message(&room_id, &target, &body),
             Command::FlagMessage {
                 room_id,
                 target,
@@ -1362,6 +1595,32 @@ impl Engine {
             .and_then(|value| Socks5Proxy::parse(value).ok())
     }
 
+    fn enqueue_net_job(
+        &self,
+        scope: NetScope,
+        offers: Vec<Envelope>,
+        want_rooms: Vec<WantRoom>,
+        types: Vec<String>,
+    ) -> Result<()> {
+        let sender = self
+            .net_tx
+            .as_ref()
+            .ok_or_else(|| anyhow!("network worker is unavailable"))?;
+        let node = self.node()?.clone();
+        sender
+            .send(NetJob {
+                scope,
+                offers,
+                want_rooms,
+                types,
+                relays: self.config.relays.clone(),
+                node,
+                socks5: self.config.socks5.clone(),
+                timeout: Duration::from_secs(20),
+            })
+            .map_err(|_| anyhow!("network worker stopped"))
+    }
+
     fn create_room(&mut self, name: &str) -> Result<()> {
         let node = self.node()?.clone();
         let (room_pub, room_seed) = ed25519_generate();
@@ -1402,8 +1661,9 @@ impl Engine {
         self.pool.set_room_class(&room.sig.pub_key, class)?;
         self.save_config()?;
 
-        match self.exchange(vec![committed], &room.sig.pub_key) {
-            Ok(_) => self.status = "Room created and published".to_owned(),
+        match self.exchange(vec![committed], &room.sig.pub_key, PublishKind::RoomCreated) {
+            Ok(ExchangeDispatch::Queued) => self.status = "Room created; publishing…".to_owned(),
+            Ok(ExchangeDispatch::Synced) => self.status = "Room created and published".to_owned(),
             Err(error) => self.status = format!("Room saved locally; publish failed: {error:#}"),
         }
         Ok(())
@@ -1468,8 +1728,9 @@ impl Engine {
             .map(|create| vec![create, join.clone()])
             .unwrap_or_else(|| vec![join]);
         self.assign_all_room_classes();
-        match self.exchange(offers, &active) {
-            Ok(_) => self.status = "Join request sent".to_owned(),
+        match self.exchange(offers, &active, PublishKind::Join) {
+            Ok(ExchangeDispatch::Queued) => self.status = "Join request queued".to_owned(),
+            Ok(ExchangeDispatch::Synced) => self.status = "Join request sent".to_owned(),
             Err(error) => self.status = format!("Join saved locally: {error:#}"),
         }
         Ok(())
@@ -1549,8 +1810,9 @@ impl Engine {
         if self.config.relays.is_empty() {
             self.status = "Room renamed locally".to_owned();
         } else {
-            match self.exchange(vec![committed], room_id) {
-                Ok(_) => self.status = "Room renamed".to_owned(),
+            match self.exchange(vec![committed], room_id, PublishKind::Rename) {
+                Ok(ExchangeDispatch::Queued) => self.status = "Room rename queued".to_owned(),
+                Ok(ExchangeDispatch::Synced) => self.status = "Room renamed".to_owned(),
                 Err(error) => self.status = format!("Room renamed locally: {error:#}"),
             }
         }
@@ -1590,8 +1852,9 @@ impl Engine {
             .clone()
             .map(|create| vec![create, outgoing.clone()])
             .unwrap_or_else(|| vec![outgoing]);
-        match self.exchange(offers, room_id) {
-            Ok(_) => self.status = "Left room".to_owned(),
+        match self.exchange(offers, room_id, PublishKind::Leave) {
+            Ok(ExchangeDispatch::Queued) => self.status = "Leave request queued".to_owned(),
+            Ok(ExchangeDispatch::Synced) => self.status = "Left room".to_owned(),
             Err(error) => self.status = format!("Left room locally: {error:#}"),
         }
         self.sync_cursors.remove(room_id);
@@ -1771,13 +2034,86 @@ impl Engine {
             delete
         };
         self.pool.put(&outgoing)?;
+        self.emit_snapshot();
         if self.config.relays.is_empty() {
             self.status = "Message deleted locally".to_owned();
             return Ok(());
         }
-        match self.exchange(vec![outgoing], &room.pub_key) {
-            Ok(_) => self.status = "Message deleted".to_owned(),
+        match self.exchange(vec![outgoing], &room.pub_key, PublishKind::Delete) {
+            Ok(ExchangeDispatch::Queued) => self.status = "Delete queued".to_owned(),
+            Ok(ExchangeDispatch::Synced) => self.status = "Message deleted".to_owned(),
             Err(error) => self.status = format!("Message deleted locally: {error:#}"),
+        }
+        Ok(())
+    }
+
+    fn react_message(&mut self, room_id: &str, target: &str, emoji: &str) -> Result<()> {
+        if target.trim().is_empty() || emoji.trim().is_empty() {
+            bail!("No reaction selected");
+        }
+        let node = self.node()?.clone();
+        let room = self
+            .config
+            .rooms
+            .iter()
+            .find(|room| room.pub_key == room_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("Unknown room"))?;
+        self.wait_for_outgoing_slot();
+        let draft = make_room_react(&node, &room.pub_key, 1, target.trim(), emoji.trim())?;
+        self.last_outgoing_ts = innermost(&draft).d.ts;
+        let outgoing = if let Some(room_identity) = &room.room_identity {
+            let timestamp = now_ms().max(innermost(&draft).d.ts);
+            wrap_commit(draft, room_identity, timestamp)?
+        } else {
+            draft
+        };
+        self.pool.put(&outgoing)?;
+        self.emit_snapshot();
+        if self.config.relays.is_empty() {
+            self.status = "Reaction saved locally".to_owned();
+            return Ok(());
+        }
+        match self.exchange(vec![outgoing], &room.pub_key, PublishKind::Reaction) {
+            Ok(ExchangeDispatch::Queued) => self.status = "Reaction queued".to_owned(),
+            Ok(ExchangeDispatch::Synced) => self.status = "Reaction added".to_owned(),
+            Err(error) => self.status = format!("Reaction saved locally: {error:#}"),
+        }
+        Ok(())
+    }
+
+    fn edit_message(&mut self, room_id: &str, target: &str, body: &str) -> Result<()> {
+        let body = body.trim();
+        if target.trim().is_empty() || body.is_empty() {
+            bail!("No edit text");
+        }
+        let node = self.node()?.clone();
+        let room = self
+            .config
+            .rooms
+            .iter()
+            .find(|room| room.pub_key == room_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("Unknown room"))?;
+        self.wait_for_outgoing_slot();
+        let draft = make_room_edit(&node, &room.pub_key, 1, target.trim(), body)?;
+        self.last_outgoing_ts = innermost(&draft).d.ts;
+        let outgoing = if let Some(room_identity) = &room.room_identity {
+            let timestamp = now_ms().max(innermost(&draft).d.ts);
+            wrap_commit(draft, room_identity, timestamp)?
+        } else {
+            draft
+        };
+        self.pool.put(&outgoing)?;
+        self.emit_snapshot();
+        if self.config.relays.is_empty() {
+            self.status = "Message edited locally".to_owned();
+            return Ok(());
+        }
+        match self.exchange(vec![outgoing], &room.pub_key, PublishKind::Edit) {
+            Ok(ExchangeDispatch::Queued) => self.status = "Edit queued".to_owned(),
+            Ok(ExchangeDispatch::Synced) => self.status = "Message edited".to_owned(),
+            Err(error) => self.status = format!("Message edited locally: {error:#}"),
         }
         Ok(())
     }
@@ -1810,8 +2146,15 @@ impl Engine {
             self.status = "Message flagged locally".to_owned();
             return Ok(());
         }
-        match self.exchange(vec![outgoing], &room.pub_key) {
-            Ok(_) => self.status = format!("Message flagged as {category}"),
+        match self.exchange(
+            vec![outgoing],
+            &room.pub_key,
+            PublishKind::Flag {
+                category: category.to_owned(),
+            },
+        ) {
+            Ok(ExchangeDispatch::Queued) => self.status = "Flag queued".to_owned(),
+            Ok(ExchangeDispatch::Synced) => self.status = format!("Message flagged as {category}"),
             Err(error) => self.status = format!("Message flagged locally: {error:#}"),
         }
         Ok(())
@@ -1825,7 +2168,7 @@ impl Engine {
         let attestation = make_side_attestation(&node, target.trim(), level, None)?;
         self.pool.put_attestation(&attestation)?;
         if let Some(room) = self.active_room().map(|room| room.pub_key.clone()) {
-            let _ = self.exchange(vec![attestation], &room);
+            let _ = self.exchange(vec![attestation], &room, PublishKind::Other);
         }
         self.status = format!("Attestation recorded: {level}");
         Ok(())
@@ -2201,6 +2544,21 @@ impl Engine {
         let event_id = eid(&envelope);
         self.pool.put(&envelope)?;
         self.dm_bodies.insert(event_id, body.to_owned());
+        if !self.config.relays.is_empty() && self.net_tx.is_some() {
+            self.enqueue_net_job(
+                NetScope::PrivatePublish,
+                vec![envelope],
+                vec![WantRoom {
+                    room_pub: node.sig.pub_key.clone(),
+                    after: 0,
+                    limit: 500,
+                }],
+                vec!["private.message".to_owned(), "private.blob".to_owned()],
+            )?;
+            self.refresh_dms()?;
+            self.status = "Sending private message…".to_owned();
+            return Ok(());
+        }
         let published = if self.config.relays.is_empty() {
             Ok(0)
         } else {
@@ -2224,6 +2582,32 @@ impl Engine {
             self.refresh_dms()?;
             if announce {
                 self.status = "No relay configured".to_owned();
+            }
+            return Ok(());
+        }
+        if self.net_tx.is_some() {
+            if self.private_sync_inflight {
+                return Ok(());
+            }
+            self.private_sync_inflight = true;
+            let node = self.node()?.clone();
+            let result = self.enqueue_net_job(
+                NetScope::PrivateSync { announce },
+                Vec::new(),
+                vec![WantRoom {
+                    room_pub: node.sig.pub_key.clone(),
+                    after: 0,
+                    limit: 500,
+                }],
+                vec!["private.message".to_owned(), "private.blob".to_owned()],
+            );
+            if let Err(error) = result {
+                self.private_sync_inflight = false;
+                bail!("Could not queue DM sync: {error:#}");
+            }
+            self.refresh_dms()?;
+            if announce {
+                self.status = "Syncing private messages…".to_owned();
             }
             return Ok(());
         }
@@ -2533,6 +2917,8 @@ impl Engine {
                     day_label: day,
                     new_day,
                     grouped,
+                    edited: false,
+                    reactions: Vec::new(),
                     attachment_hash: message.attachment_hash.clone(),
                     attachment_name: message.attachment_name.clone(),
                     attachment_mime: message.attachment_mime.clone(),
@@ -2565,14 +2951,27 @@ impl Engine {
             draft
         };
         self.pool.put(&outgoing)?;
+        self.status = "Sending message…".to_owned();
+        let outgoing_id = eid(&outgoing);
+        self.emit_snapshot();
 
         let offers = room
             .room_create
             .clone()
             .map(|create| vec![create, outgoing.clone()])
             .unwrap_or_else(|| vec![outgoing]);
-        match self.exchange(offers, &room.pub_key) {
-            Ok(_) => {
+        match self.exchange(
+            offers,
+            &room.pub_key,
+            PublishKind::Message {
+                eid: outgoing_id.clone(),
+            },
+        ) {
+            Ok(ExchangeDispatch::Queued) => {
+                self.status = "Sending message…".to_owned();
+            }
+            Ok(ExchangeDispatch::Synced) => {
+                self.failed_messages.remove(&outgoing_id);
                 if room.room_identity.is_some() {
                     let committed = self.commit_pending(&room)?;
                     self.status = format!("Sent and committed {committed} pending event(s)");
@@ -2580,7 +2979,10 @@ impl Engine {
                     self.status = "Message sent".to_owned();
                 }
             }
-            Err(error) => self.status = format!("Message saved locally: {error:#}"),
+            Err(error) => {
+                self.failed_messages.insert(outgoing_id);
+                self.status = format!("Message saved locally: {error:#}");
+            }
         }
         Ok(())
     }
@@ -2829,8 +3231,11 @@ impl Engine {
             .map(|create| vec![create])
             .unwrap_or_default();
         offers.extend(outgoing);
-        match self.exchange(offers, &room.pub_key) {
-            Ok(_) => {
+        match self.exchange(offers, &room.pub_key, PublishKind::Other) {
+            Ok(ExchangeDispatch::Queued) => {
+                self.status = format!("Sending attachment ({})…", attachment_size_label(size));
+            }
+            Ok(ExchangeDispatch::Synced) => {
                 if room.room_identity.is_some() {
                     let committed = self.commit_pending(&room)?;
                     self.status = format!(
@@ -2948,6 +3353,36 @@ impl Engine {
             }
             return Ok(());
         }
+        if self.net_tx.is_some() {
+            if !self.room_syncs_inflight.insert(room_id.to_owned()) {
+                if announce {
+                    self.status = "Sync already in progress".to_owned();
+                }
+                return Ok(());
+            }
+            let after = self.sync_cursors.get(room_id).copied().unwrap_or(0);
+            let result = self.enqueue_net_job(
+                NetScope::RoomSync {
+                    room_id: room_id.to_owned(),
+                    announce,
+                },
+                Vec::new(),
+                vec![WantRoom {
+                    room_pub: room.pub_key.clone(),
+                    after,
+                    limit,
+                }],
+                Vec::new(),
+            );
+            if let Err(error) = result {
+                self.room_syncs_inflight.remove(room_id);
+                bail!("Could not queue sync: {error:#}");
+            }
+            if announce {
+                self.status = "Syncing…".to_owned();
+            }
+            return Ok(());
+        }
 
         let after = self.sync_cursors.get(room_id).copied().unwrap_or(0);
         let proxy = self.proxy();
@@ -3018,24 +3453,47 @@ impl Engine {
         }
     }
 
-    fn ingest_envelopes(&self, envelopes: &[Envelope]) -> Result<()> {
+    fn ingest_envelopes(&mut self, envelopes: &[Envelope]) -> Result<()> {
         if envelopes.is_empty() {
             return Ok(());
         }
         let refs: Vec<&Envelope> = envelopes.iter().collect();
         self.pool.put_batch(&refs)?;
+        for envelope in envelopes {
+            self.failed_messages.remove(&eid(envelope));
+        }
         Ok(())
     }
 
-    fn exchange(&mut self, offers: Vec<Envelope>, room_pub: &str) -> Result<usize> {
+    fn exchange(
+        &mut self,
+        offers: Vec<Envelope>,
+        room_pub: &str,
+        kind: PublishKind,
+    ) -> Result<ExchangeDispatch> {
         let node = self.node()?.clone();
         if self.config.relays.is_empty() {
             bail!("No relay configured");
         }
         let after = self.sync_cursors.get(room_pub).copied().unwrap_or(0);
         self.advance_sync_cursor(room_pub, &offers);
+        if self.net_tx.is_some() {
+            self.enqueue_net_job(
+                NetScope::Publish {
+                    room_id: room_pub.to_owned(),
+                    kind,
+                },
+                offers,
+                vec![WantRoom {
+                    room_pub: room_pub.to_owned(),
+                    after,
+                    limit: 500,
+                }],
+                Vec::new(),
+            )?;
+            return Ok(ExchangeDispatch::Queued);
+        }
         let proxy = self.proxy();
-        let mut total = 0usize;
         let mut reached = 0usize;
         let mut errors = Vec::new();
         for relay in self.config.relays.clone() {
@@ -3056,7 +3514,6 @@ impl Engine {
             {
                 Ok(envelopes) => {
                     reached += 1;
-                    total += envelopes.len();
                     self.ingest_envelopes(&envelopes)?;
                     self.advance_sync_cursor(room_pub, &envelopes);
                 }
@@ -3066,7 +3523,7 @@ impl Engine {
         if reached == 0 {
             bail!("{}", errors.join("; "));
         }
-        Ok(total)
+        Ok(ExchangeDispatch::Synced)
     }
 
     fn committed_eids(&self, room_pub: &str) -> HashSet<String> {
@@ -3118,11 +3575,197 @@ impl Engine {
         let refs: Vec<&Envelope> = offers.iter().collect();
         self.pool.put_batch(&refs)?;
         let count = offers.len();
-        self.exchange(offers, &room.pub_key)?;
+        self.exchange(offers, &room.pub_key, PublishKind::Commit { count })?;
         Ok(count)
     }
 
+    fn handle_net_result(&mut self, result: NetResult) -> bool {
+        let NetResult { scope, results } = result;
+        let cursor_room = match &scope {
+            NetScope::RoomSync { room_id, .. } | NetScope::Publish { room_id, .. } => {
+                Some(room_id.clone())
+            }
+            NetScope::PrivateSync { .. } | NetScope::PrivatePublish => None,
+        };
+        let mut reached = 0usize;
+        let mut fetched = 0usize;
+        let mut errors = Vec::new();
+        for relay_result in results {
+            match relay_result.result {
+                Ok(envelopes) => {
+                    reached += 1;
+                    fetched += envelopes.len();
+                    if let Err(error) = self.ingest_envelopes(&envelopes) {
+                        errors.push(format!("{}: apply failed: {error}", relay_result.relay));
+                    } else if let Some(room_id) = &cursor_room {
+                        self.advance_sync_cursor(room_id, &envelopes);
+                    }
+                }
+                Err(error) => errors.push(format!("{}: {error}", relay_result.relay)),
+            }
+        }
+        let succeeded = reached > 0;
+        let error_text = errors.join("; ");
+        match scope {
+            NetScope::RoomSync { room_id, announce } => {
+                self.room_syncs_inflight.remove(&room_id);
+                if let Some(room) = self
+                    .config
+                    .rooms
+                    .iter()
+                    .find(|room| room.pub_key == room_id)
+                    .cloned()
+                {
+                    if room.room_identity.is_some() {
+                        if let Err(error) = self.commit_pending(&room) {
+                            errors.push(format!("commit failed: {error:#}"));
+                        }
+                        self.pool.build_membership(&room.pub_key).ok();
+                    }
+                }
+                if announce {
+                    self.status = if succeeded {
+                        format!("Synced {fetched} envelope(s)")
+                    } else {
+                        format!("Sync failed: {error_text}")
+                    };
+                }
+            }
+            NetScope::PrivatePublish => {
+                if let Err(error) = self.refresh_dms() {
+                    errors.push(format!("DM refresh failed: {error:#}"));
+                }
+                self.status = if succeeded {
+                    "Private message sent".to_owned()
+                } else {
+                    format!("Private message saved locally: {error_text}")
+                };
+            }
+            NetScope::PrivateSync { announce } => {
+                self.private_sync_inflight = false;
+                if let Err(error) = self.refresh_dms() {
+                    errors.push(format!("DM refresh failed: {error:#}"));
+                }
+                if announce {
+                    self.status = if succeeded {
+                        format!("Synced {fetched} private event(s)")
+                    } else {
+                        format!("Private sync failed: {error_text}")
+                    };
+                }
+            }
+            NetScope::Publish { room_id, kind } => {
+                let room = self
+                    .config
+                    .rooms
+                    .iter()
+                    .find(|room| room.pub_key == room_id)
+                    .cloned();
+                match kind {
+                    PublishKind::Message { eid } => {
+                        if succeeded {
+                            self.failed_messages.remove(&eid);
+                            self.status = "Message sent".to_owned();
+                            if let Some(room) = &room {
+                                if room.room_identity.is_some() {
+                                    let _ = self.commit_pending(room);
+                                }
+                            }
+                        } else {
+                            self.failed_messages.insert(eid);
+                            self.status = format!("Message saved locally: {error_text}");
+                        }
+                    }
+                    PublishKind::RoomCreated => {
+                        self.status = if succeeded {
+                            "Room created and published".to_owned()
+                        } else {
+                            format!("Room saved locally; publish failed: {error_text}")
+                        };
+                    }
+                    PublishKind::Join => {
+                        self.status = if succeeded {
+                            "Join request sent".to_owned()
+                        } else {
+                            format!("Join saved locally: {error_text}")
+                        };
+                    }
+                    PublishKind::Rename => {
+                        self.status = if succeeded {
+                            "Room renamed".to_owned()
+                        } else {
+                            format!("Room renamed locally: {error_text}")
+                        };
+                    }
+                    PublishKind::Leave => {
+                        self.status = if succeeded {
+                            "Left room".to_owned()
+                        } else {
+                            format!("Left room locally: {error_text}")
+                        };
+                    }
+                    PublishKind::Reaction => {
+                        self.status = if succeeded {
+                            "Reaction added".to_owned()
+                        } else {
+                            format!("Reaction saved locally: {error_text}")
+                        };
+                    }
+                    PublishKind::Edit => {
+                        self.status = if succeeded {
+                            "Message edited".to_owned()
+                        } else {
+                            format!("Message edited locally: {error_text}")
+                        };
+                    }
+                    PublishKind::Delete => {
+                        self.status = if succeeded {
+                            "Message deleted".to_owned()
+                        } else {
+                            format!("Message deleted locally: {error_text}")
+                        };
+                    }
+                    PublishKind::Flag { category } => {
+                        self.status = if succeeded {
+                            format!("Message flagged as {category}")
+                        } else {
+                            format!("Message flagged locally: {error_text}")
+                        };
+                    }
+                    PublishKind::Commit { count } => {
+                        if succeeded {
+                            self.status = format!("Committed {count} pending event(s)");
+                        } else {
+                            self.status = format!("Commit failed: {error_text}");
+                        }
+                        if succeeded {
+                            if let Some(room) = &room {
+                                self.pool.build_membership(&room.pub_key).ok();
+                            }
+                        }
+                    }
+                    PublishKind::Other => {
+                        if !succeeded && !error_text.is_empty() {
+                            self.status = format!("Publish failed: {error_text}");
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn emit_snapshot(&mut self) {
+        let Some(updates) = self.updates.clone() else {
+            return;
+        };
+        let snapshot = self.snapshot();
+        let _ = updates.send(snapshot);
+    }
+
     fn snapshot(&mut self) -> Snapshot {
+        self.revision = self.revision.wrapping_add(1);
+        let revision = self.revision;
         let node_pub = self
             .config
             .identity
@@ -3139,6 +3782,12 @@ impl Engine {
         let room_configs = self.config.rooms.clone();
         let active_id = active.as_ref().map(|room| room.pub_key.as_str());
         let active_dm = self.active_dm.clone();
+        let active_key = active_dm.clone().unwrap_or_else(|| {
+            active
+                .as_ref()
+                .map(|room| room.pub_key.clone())
+                .unwrap_or_default()
+        });
 
         let rooms = room_configs
             .iter()
@@ -3291,6 +3940,8 @@ impl Engine {
             })
             .unwrap_or_default();
         Snapshot {
+            revision,
+            active_key,
             has_identity: self.config.identity.is_some(),
             identity_label: node_pub
                 .as_deref()
@@ -3373,11 +4024,32 @@ pub fn run(data_dir: PathBuf, commands: Receiver<Command>, updates: Sender<Snaps
             return;
         }
     };
+    engine.updates = Some(updates.clone());
+
+    let (events_tx, events_rx) = mpsc::channel::<EngineEvent>();
+    let command_events = events_tx.clone();
+    let _ = std::thread::Builder::new()
+        .name("toloo-command-forward".to_owned())
+        .spawn(move || {
+            while let Ok(command) = commands.recv() {
+                if command_events.send(EngineEvent::Command(command)).is_err() {
+                    return;
+                }
+            }
+            let _ = command_events.send(EngineEvent::Shutdown);
+        });
+    let (net_tx, net_rx) = mpsc::channel::<NetJob>();
+    let net_events = events_tx.clone();
+    let _ = std::thread::Builder::new()
+        .name("toloo-net-worker".to_owned())
+        .spawn(move || run_net_worker(net_rx, net_events));
+    drop(events_tx);
+    engine.net_tx = Some(net_tx);
     let _ = updates.send(engine.snapshot());
 
     loop {
-        match commands.recv_timeout(SYNC_INTERVAL) {
-            Ok(command) => {
+        match events_rx.recv_timeout(SYNC_INTERVAL) {
+            Ok(EngineEvent::Command(command)) => {
                 if let Err(error) = engine.handle(command) {
                     if !engine.locked {
                         engine.status = format!("Error: {error:#}");
@@ -3385,17 +4057,22 @@ pub fn run(data_dir: PathBuf, commands: Receiver<Command>, updates: Sender<Snaps
                 }
                 let _ = updates.send(engine.snapshot());
             }
+            Ok(EngineEvent::Net(result)) => {
+                engine.handle_net_result(result);
+                let _ = updates.send(engine.snapshot());
+            }
+            Ok(EngineEvent::Shutdown) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 let mut changed = false;
                 if !engine.locked
                     && engine.config.identity.is_some()
-                    && engine.active_room().is_some()
                     && !engine.config.relays.is_empty()
                 {
-                    if let Err(error) = engine.sync_active() {
-                        engine.status = format!("Sync error: {error:#}");
+                    if let Some(room_id) = engine.active_room().map(|room| room.pub_key.clone()) {
+                        if let Err(error) = engine.sync_room_quiet(&room_id, 500) {
+                            engine.status = format!("Sync error: {error:#}");
+                        }
                     }
-                    changed = true;
                 }
                 if !engine.locked
                     && engine.config.identity.is_some()
@@ -4155,6 +4832,115 @@ mod tests {
     }
 
     #[test]
+    fn reacts_to_and_edits_messages() {
+        let (mut engine, dir) = temp_engine();
+        engine.handle(Command::CreateIdentity).unwrap();
+        engine
+            .handle(Command::CreateRoom("Chat".to_owned()))
+            .unwrap();
+        engine
+            .handle(Command::SendMessage("original".to_owned()))
+            .unwrap();
+        let snapshot = engine.snapshot();
+        let room_id = snapshot.active_room_id.clone();
+        let target = snapshot.messages[0].eid.clone();
+
+        engine
+            .handle(Command::ReactMessage {
+                room_id: room_id.clone(),
+                target: target.clone(),
+                emoji: "👍".to_owned(),
+            })
+            .unwrap();
+        engine
+            .handle(Command::EditMessage {
+                room_id,
+                target,
+                body: "edited text".to_owned(),
+            })
+            .unwrap();
+
+        let snapshot = engine.snapshot();
+        let message = snapshot
+            .messages
+            .iter()
+            .find(|message| message.body == "edited text")
+            .expect("edited message");
+        assert!(message.edited);
+        assert!(message.committed);
+        assert_eq!(message.reactions.len(), 1);
+        assert_eq!(message.reactions[0].emoji, "👍");
+        assert_eq!(message.reactions[0].count, 1);
+        assert!(message.reactions[0].mine);
+        assert!(snapshot.revision > 0);
+
+        drop(engine);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn async_publish_tracks_success_and_failure() {
+        let (mut engine, dir) = temp_engine();
+        engine.handle(Command::CreateIdentity).unwrap();
+        engine
+            .handle(Command::CreateRoom("Async".to_owned()))
+            .unwrap();
+        engine
+            .handle(Command::AddRelay("ws://127.0.0.1:9".to_owned()))
+            .unwrap();
+        let (net_tx, net_rx) = mpsc::channel();
+        engine.net_tx = Some(net_tx);
+
+        engine
+            .handle(Command::SendMessage("async success".to_owned()))
+            .unwrap();
+        let job = net_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("publish job");
+        assert!(matches!(
+            job.scope,
+            NetScope::Publish {
+                kind: PublishKind::Message { .. },
+                ..
+            }
+        ));
+        engine.handle_net_result(NetResult {
+            scope: job.scope,
+            results: vec![NetRelayResult {
+                relay: "test".to_owned(),
+                result: Ok(Vec::new()),
+            }],
+        });
+        assert_eq!(engine.status, "Message sent");
+
+        while net_rx.try_recv().is_ok() {}
+        engine
+            .handle(Command::SendMessage("async failure".to_owned()))
+            .unwrap();
+        let job = net_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("publish job");
+        engine.handle_net_result(NetResult {
+            scope: job.scope,
+            results: vec![NetRelayResult {
+                relay: "test".to_owned(),
+                result: Err("offline".to_owned()),
+            }],
+        });
+        assert!(engine.status.starts_with("Message saved locally"));
+        let message = engine
+            .snapshot()
+            .messages
+            .into_iter()
+            .find(|message| message.body == "async failure")
+            .expect("failed message");
+        assert_eq!(message.status, "failed");
+
+        drop(engine);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn sends_and_downloads_room_attachment() {
         let (mut engine, dir) = temp_engine();
         engine.handle(Command::CreateIdentity).unwrap();
@@ -4473,6 +5259,13 @@ mod tests {
             let commit = wrap_commit(draft, &room_identity, now_ms()).unwrap();
             engine.pool.put(&commit).unwrap();
         }
+        for index in 0..30 {
+            let body = format!("Fixture scroll message {}", index + 1);
+            let draft = make_room_message(&peer, &room_id, 1, &body, vec![]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let commit = wrap_commit(draft, &room_identity, now_ms()).unwrap();
+            engine.pool.put(&commit).unwrap();
+        }
         let (manifest, _) = blob::split_blob(b"fixture attachment", 64).unwrap();
         let blob = make_room_blob(
             &peer,
@@ -4503,11 +5296,7 @@ mod tests {
             enc_pub: peer.enc.pub_key.clone(),
             name: "Mira".to_owned(),
         });
-        for (incoming, body) in [
-            (true, "Are you on the encrypted line?"),
-            (false, "Yes. Nobody else can read this."),
-            (true, "Good. Keep the relay quiet."),
-        ] {
+        let stash_dm = |incoming: bool, body: &str| {
             let message = if incoming {
                 toloo_lib::events::make_private_message(
                     &peer,
@@ -4528,6 +5317,17 @@ mod tests {
             .unwrap();
             engine.pool.put(&message).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        for (incoming, body) in [
+            (true, "Are you on the encrypted line?"),
+            (false, "Yes. Nobody else can read this."),
+            (true, "Good. Keep the relay quiet."),
+        ] {
+            stash_dm(incoming, body);
+        }
+        for index in 0..20 {
+            let body = format!("DM scroll message {}", index + 1);
+            stash_dm(index % 2 == 0, &body);
         }
         engine.refresh_dms().unwrap();
 

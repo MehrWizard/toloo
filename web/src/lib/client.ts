@@ -171,6 +171,88 @@ function previewOf(body: string): string {
     return text.length > 44 ? `${text.slice(0, 44)}…` : text;
 }
 
+function sameReactions(a: Reaction[], b: Reaction[]): boolean {
+    return (
+        a.length === b.length &&
+        a.every(
+            (reaction, index) =>
+                reaction.emoji === b[index].emoji &&
+                reaction.count === b[index].count &&
+                reaction.mine === b[index].mine,
+        )
+    );
+}
+
+function sameMessage(a: Message, b: Message): boolean {
+    return (
+        a.body === b.body &&
+        a.depth === b.depth &&
+        a.tc === b.tc &&
+        a.mine === b.mine &&
+        a.edited === b.edited &&
+        sameReactions(a.reactions, b.reactions) &&
+        a.attachment?.hash === b.attachment?.hash &&
+        a.attachment?.name === b.attachment?.name &&
+        a.attachment?.mime === b.attachment?.mime &&
+        a.attachment?.size === b.attachment?.size
+    );
+}
+
+function reconcileMessages(previous: Message[], next: Message[]): Message[] {
+    const byEid = new Map(previous.map((message) => [message.eid, message]));
+    let changed = previous.length !== next.length;
+    const result = next.map((message) => {
+        const existing = byEid.get(message.eid);
+        if (existing && sameMessage(existing, message)) {
+            return existing;
+        }
+        changed = true;
+        return message;
+    });
+    return changed ? result : previous;
+}
+
+function sameDmMessage(a: DmMessage, b: DmMessage): boolean {
+    return (
+        a.body === b.body &&
+        a.depth === b.depth &&
+        a.mine === b.mine &&
+        a.attachment?.hash === b.attachment?.hash &&
+        a.attachment?.name === b.attachment?.name &&
+        a.attachment?.mime === b.attachment?.mime &&
+        a.attachment?.size === b.attachment?.size
+    );
+}
+
+function reconcileDmThreads(
+    previous: Record<string, DmMessage[]>,
+    next: Record<string, DmMessage[]>,
+): Record<string, DmMessage[]> {
+    let changed =
+        Object.keys(previous).length !== Object.keys(next).length ||
+        Object.keys(previous).some((peer) => !(peer in next));
+    const result: Record<string, DmMessage[]> = {};
+    for (const [peer, messages] of Object.entries(next)) {
+        const old = previous[peer];
+        if (!old || old.length !== messages.length) {
+            result[peer] = messages;
+            changed = true;
+            continue;
+        }
+        const oldByEid = new Map(old.map((message) => [message.eid, message]));
+        let threadChanged = false;
+        const thread = messages.map((message) => {
+            const existing = oldByEid.get(message.eid);
+            if (existing && sameDmMessage(existing, message)) return existing;
+            threadChanged = true;
+            return message;
+        });
+        result[peer] = threadChanged ? thread : old;
+        if (threadChanged) changed = true;
+    }
+    return changed ? result : previous;
+}
+
 function editIsNewer(candidate: EnvelopeRecord, current: EnvelopeRecord): boolean {
     if (candidate.depth !== current.depth) return candidate.depth > current.depth;
     const candidateOrder = candidate.tc ?? candidate.ts;
@@ -900,7 +982,10 @@ export function createTolooClient() {
         }
     }
 
+    let roomGeneration = 0;
+
     async function refreshRoom(roomPub: string): Promise<void> {
+        const generation = roomGeneration;
         const records = await db.roomEnvelopes(roomPub);
         const currentIdentity = identity();
         const isActive = activePub() === roomPub;
@@ -976,7 +1061,11 @@ export function createTolooClient() {
                 };
             })
             .sort((a, b) => a.ts - b.ts || a.eid.localeCompare(b.eid));
-        if (isActive) {
+        if (
+            isActive &&
+            activePub() === roomPub &&
+            generation === roomGeneration
+        ) {
             const previous = messages();
             if (
                 document.hidden &&
@@ -996,20 +1085,10 @@ export function createTolooClient() {
                     });
                 }
             }
-            setMessages(list);
-            const latestMessage = list.at(-1);
-            const roomRecord = rooms().find((room) => room.pub === roomPub);
-            if (
-                roomRecord &&
-                latestMessage &&
-                latestMessage.ts > (roomRecord.lastReadAt ?? 0)
-            ) {
-                await updateRoomRecord({
-                    ...roomRecord,
-                    lastReadAt: latestMessage.ts,
-                });
+            const reconciled = reconcileMessages(previous, list);
+            if (reconciled !== previous) {
+                setMessages(reconciled);
             }
-
             const membershipEvents = records
                 .filter(
                     (record) =>
@@ -1055,13 +1134,22 @@ export function createTolooClient() {
     }
 
     async function selectRoom(roomPub: string): Promise<void> {
+        const generation = ++roomGeneration;
         setActiveDm(null);
         setActivePub(roomPub);
-        await db.saveSetting("activeRoom", roomPub);
         setMessages([]);
         setMembers([]);
         setBanned([]);
-        await refreshRoom(roomPub);
+        await db.saveSetting("activeRoom", roomPub);
+        if (generation === roomGeneration) {
+            await refreshRoom(roomPub);
+        }
+    }
+
+    async function markRoomRead(roomPub: string, ts: number): Promise<void> {
+        const room = rooms().find((item) => item.pub === roomPub);
+        if (!room || ts <= (room.lastReadAt ?? 0)) return;
+        await updateRoomRecord({ ...room, lastReadAt: ts });
     }
 
     /**
@@ -2173,7 +2261,10 @@ export function createTolooClient() {
         if (marksChanged) {
             await db.saveSetting("dmReadMarks", dmReadMarks);
         }
-        setDmMessages(threads);
+        const reconciledThreads = reconcileDmThreads(dmMessages(), threads);
+        if (reconciledThreads !== dmMessages()) {
+            setDmMessages(reconciledThreads);
+        }
         setDmSummaries(summaries);
         if (acks.length > 0 && relays().length > 0) {
             try {
@@ -2251,7 +2342,7 @@ export function createTolooClient() {
         await refreshDms();
     }
 
-    function startAutoSync(intervalMs = 12_000): () => void {
+    function startAutoSync(intervalMs = 4_000): () => void {
         const timer = window.setInterval(() => {
             if (!syncing() && activePub() && relays().length > 0) {
                 void syncRoom(activePub() ?? undefined, true);
@@ -2323,6 +2414,7 @@ export function createTolooClient() {
         joinRoom,
         importDiscovery,
         selectRoom,
+        markRoomRead,
         selectDm,
         clearActiveDm,
         addDmContact,

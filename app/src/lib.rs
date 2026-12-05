@@ -1,9 +1,11 @@
 //! Toloo application: Slint UI over the native toloo-lib engine.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
@@ -346,7 +348,125 @@ fn avatar_for(public_key: &str) -> (String, i32) {
     }
 }
 
-fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
+struct UiState {
+    messages: Rc<VecModel<MessageRow>>,
+    rooms: Rc<VecModel<RoomRow>>,
+    dm_rows: Rc<VecModel<DmRow>>,
+    relays: Rc<VecModel<RelayRow>>,
+    blocked: Rc<VecModel<BlockedRow>>,
+    avatars: HashMap<String, (String, i32)>,
+    drafts: HashMap<String, String>,
+    scroll: HashMap<String, (f32, bool)>,
+    last_revision: u64,
+    active_key: String,
+}
+
+impl UiState {
+    fn new(ui: &AppWindow) -> Self {
+        let messages = Rc::new(VecModel::from(Vec::new()));
+        let rooms = Rc::new(VecModel::from(Vec::new()));
+        let dm_rows = Rc::new(VecModel::from(Vec::new()));
+        let relays = Rc::new(VecModel::from(Vec::new()));
+        let blocked = Rc::new(VecModel::from(Vec::new()));
+        ui.set_messages(ModelRc::new(messages.clone()));
+        ui.set_rooms(ModelRc::new(rooms.clone()));
+        ui.set_dm_rows(ModelRc::new(dm_rows.clone()));
+        ui.set_relays(ModelRc::new(relays.clone()));
+        ui.set_blocked(ModelRc::new(blocked.clone()));
+        Self {
+            messages,
+            rooms,
+            dm_rows,
+            relays,
+            blocked,
+            avatars: HashMap::new(),
+            drafts: HashMap::new(),
+            scroll: HashMap::new(),
+            last_revision: 0,
+            active_key: String::new(),
+        }
+    }
+
+    fn avatar(&mut self, public_key: &str) -> (String, i32) {
+        if let Some(value) = self.avatars.get(public_key) {
+            return value.clone();
+        }
+        let value = avatar_for(public_key);
+        self.avatars.insert(public_key.to_owned(), value.clone());
+        value
+    }
+}
+
+fn reconcile<T: Clone + 'static>(
+    model: &VecModel<T>,
+    rows: Vec<T>,
+    force: bool,
+    id: impl Fn(&T) -> String,
+) {
+    if force {
+        model.set_vec(rows);
+        return;
+    }
+    let desired_len = rows.len();
+    let desired: Vec<String> = rows.iter().map(&id).collect();
+    for index in (0..model.row_count()).rev() {
+        let keep = model
+            .row_data(index)
+            .map(|row| desired.iter().any(|value| value == &id(&row)))
+            .unwrap_or(false);
+        if !keep {
+            model.remove(index);
+        }
+    }
+    for (index, row) in rows.into_iter().enumerate() {
+        let row_id = id(&row);
+        if let Some(current) = model.row_data(index) {
+            if id(&current) == row_id {
+                model.set_row_data(index, row);
+                continue;
+            }
+            if let Some(found) = (index + 1..model.row_count()).find(|candidate| {
+                model.row_data(*candidate).map(|item| id(&item)) == Some(row_id.clone())
+            }) {
+                model.remove(found);
+            }
+            model.insert(index, row);
+        } else {
+            model.insert(index, row);
+        }
+    }
+    while model.row_count() > desired_len {
+        model.remove(model.row_count() - 1);
+    }
+}
+
+fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapshot) {
+    if snapshot.revision < state.last_revision {
+        return;
+    }
+    state.last_revision = snapshot.revision;
+    let active_changed = snapshot.active_key != state.active_key;
+    if active_changed {
+        if !state.active_key.is_empty() {
+            state
+                .drafts
+                .insert(state.active_key.clone(), ui.get_message_input().to_string());
+        }
+        let draft = state
+            .drafts
+            .get(&snapshot.active_key)
+            .cloned()
+            .unwrap_or_default();
+        ui.set_message_input(draft.into());
+        let (scroll_y, scroll_bottom) = state
+            .scroll
+            .get(&snapshot.active_key)
+            .copied()
+            .unwrap_or((0.0, true));
+        ui.set_scroll_restore_y(scroll_y);
+        ui.set_scroll_restore_bottom(scroll_bottom);
+        state.active_key = snapshot.active_key.clone();
+    }
     let notify_room_id = snapshot.active_room_id.clone();
     let notify_room_name = snapshot.active_room.clone();
     maybe_notify(
@@ -358,7 +478,7 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
     ui.set_has_identity(snapshot.has_identity);
     ui.set_identity_label(snapshot.identity_label.into());
     ui.set_identity_initial(snapshot.identity_initial.into());
-    let (identity_avatar_path, identity_avatar_palette) = avatar_for(&snapshot.identity_sig_pub);
+    let (identity_avatar_path, identity_avatar_palette) = state.avatar(&snapshot.identity_sig_pub);
     ui.set_identity_avatar_path(identity_avatar_path.into());
     ui.set_identity_avatar_palette(identity_avatar_palette);
     ui.set_identity_sig_pub(snapshot.identity_sig_pub.into());
@@ -366,7 +486,7 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
     set_status(ui, &snapshot.status);
     ui.set_network_label(snapshot.network_label.into());
     ui.set_socks5(snapshot.socks5.into());
-    let (room_avatar_path, room_avatar_palette) = avatar_for(&snapshot.active_room_id);
+    let (room_avatar_path, room_avatar_palette) = state.avatar(&snapshot.active_room_id);
     ui.set_active_room(snapshot.active_room.into());
     ui.set_active_room_id(snapshot.active_room_id.into());
     ui.set_room_key(snapshot.room_key.into());
@@ -375,7 +495,7 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
     ui.set_room_avatar_palette(room_avatar_palette);
     ui.set_room_has_key(snapshot.room_has_key);
     ui.set_members_label(snapshot.members_label.into());
-    let (active_dm_avatar_path, active_dm_avatar_palette) = avatar_for(&snapshot.active_dm);
+    let (active_dm_avatar_path, active_dm_avatar_palette) = state.avatar(&snapshot.active_dm);
     ui.set_active_dm(snapshot.active_dm.into());
     ui.set_active_dm_name(snapshot.active_dm_name.into());
     ui.set_active_dm_initial(snapshot.active_dm_initial.into());
@@ -412,7 +532,7 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
             url: relay.url.into(),
         })
         .collect();
-    ui.set_relays(ModelRc::new(VecModel::from(relays)));
+    reconcile(&state.relays, relays, false, |row| row.url.to_string());
 
     let blocked: Vec<BlockedRow> = snapshot
         .blocked
@@ -424,13 +544,15 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
             reason: blocked.reason.into(),
         })
         .collect();
-    ui.set_blocked(ModelRc::new(VecModel::from(blocked)));
+    reconcile(&state.blocked, blocked, false, |row| {
+        row.node_id.to_string()
+    });
 
     let rooms: Vec<RoomRow> = snapshot
         .rooms
         .into_iter()
         .map(|room| {
-            let (avatar_path, avatar_palette) = avatar_for(&room.room_id);
+            let (avatar_path, avatar_palette) = state.avatar(&room.room_id);
             RoomRow {
                 room_id: room.room_id.into(),
                 display_name: room.display_name.into(),
@@ -446,13 +568,13 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
             }
         })
         .collect();
-    ui.set_rooms(ModelRc::new(VecModel::from(rooms)));
+    reconcile(&state.rooms, rooms, false, |row| row.room_id.to_string());
 
     let dm_rows: Vec<DmRow> = snapshot
         .dm_rows
         .into_iter()
         .map(|dm| {
-            let (avatar_path, avatar_palette) = avatar_for(&dm.peer_id);
+            let (avatar_path, avatar_palette) = state.avatar(&dm.peer_id);
             DmRow {
                 peer_id: dm.peer_id.into(),
                 display_name: dm.display_name.into(),
@@ -466,13 +588,15 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
             }
         })
         .collect();
-    ui.set_dm_rows(ModelRc::new(VecModel::from(dm_rows)));
+    reconcile(&state.dm_rows, dm_rows, false, |row| {
+        row.peer_id.to_string()
+    });
 
     let messages: Vec<MessageRow> = snapshot
         .messages
         .into_iter()
         .map(|message| {
-            let (avatar_path, avatar_palette) = avatar_for(&message.author_id);
+            let (avatar_path, avatar_palette) = state.avatar(&message.author_id);
             MessageRow {
                 eid: message.eid.into(),
                 author: message.author.into(),
@@ -488,6 +612,18 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
                 day_label: message.day_label.into(),
                 new_day: message.new_day,
                 grouped: message.grouped,
+                edited: message.edited,
+                reactions: ModelRc::new(VecModel::from(
+                    message
+                        .reactions
+                        .into_iter()
+                        .map(|reaction| ReactionRow {
+                            emoji: reaction.emoji.into(),
+                            count: reaction.count,
+                            mine: reaction.mine,
+                        })
+                        .collect::<Vec<_>>(),
+                )),
                 attachment_hash: message.attachment_hash.into(),
                 attachment_name: message.attachment_name.into(),
                 attachment_mime: message.attachment_mime.into(),
@@ -495,7 +631,9 @@ fn apply_snapshot(ui: &AppWindow, snapshot: engine::Snapshot) {
             }
         })
         .collect();
-    ui.set_messages(ModelRc::new(VecModel::from(messages)));
+    reconcile(&state.messages, messages, active_changed, |row| {
+        row.eid.to_string()
+    });
 
     if !ui.get_warming() {
         notify_content_snapshot();
@@ -518,8 +656,52 @@ fn start_engine(
 
 #[cfg(test)]
 mod tests {
-    use super::migrate_legacy_dir;
+    use super::{migrate_legacy_dir, reconcile};
+    use slint::{Model, VecModel};
     use std::fs;
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Row {
+        id: String,
+        value: i32,
+    }
+
+    fn row(id: &str, value: i32) -> Row {
+        Row {
+            id: id.to_owned(),
+            value,
+        }
+    }
+
+    #[test]
+    fn reconciles_rows_by_id() {
+        let model = VecModel::from(vec![row("a", 1), row("b", 2), row("c", 3)]);
+        reconcile(
+            &model,
+            vec![row("b", 20), row("c", 3), row("d", 4)],
+            false,
+            |r| r.id.clone(),
+        );
+        assert_eq!(model.row_count(), 3);
+        assert_eq!(model.row_data(0), Some(row("b", 20)));
+        assert_eq!(model.row_data(1), Some(row("c", 3)));
+        assert_eq!(model.row_data(2), Some(row("d", 4)));
+
+        reconcile(&model, vec![row("d", 4), row("b", 21)], false, |r| {
+            r.id.clone()
+        });
+        assert_eq!(model.row_count(), 2);
+        assert_eq!(model.row_data(0), Some(row("d", 4)));
+        assert_eq!(model.row_data(1), Some(row("b", 21)));
+    }
+
+    #[test]
+    fn force_reconcile_replaces_the_list() {
+        let model = VecModel::from(vec![row("a", 1), row("b", 2)]);
+        reconcile(&model, vec![row("z", 9)], true, |r| r.id.clone());
+        assert_eq!(model.row_count(), 1);
+        assert_eq!(model.row_data(0), Some(row("z", 9)));
+    }
 
     #[test]
     fn migrates_legacy_data_dir() {
@@ -543,6 +725,17 @@ fn run_ui(
     update_rx: mpsc::Receiver<engine::Snapshot>,
 ) -> Result<()> {
     let ui = AppWindow::new()?;
+    let ui_state = Rc::new(RefCell::new(UiState::new(&ui)));
+
+    let scroll_state = Rc::clone(&ui_state);
+    ui.on_save_scroll(move |key, y, bottom| {
+        if !key.is_empty() {
+            scroll_state
+                .borrow_mut()
+                .scroll
+                .insert(key.to_string(), (y, bottom));
+        }
+    });
 
     let tx = command_tx.clone();
     ui.on_unlock_config(move |passphrase| {
@@ -827,6 +1020,22 @@ fn run_ui(
             }
         }
     });
+    let react_tx = command_tx.clone();
+    ui.on_react_message(move |room_id, target, emoji| {
+        let _ = react_tx.send(engine::Command::ReactMessage {
+            room_id: room_id.to_string(),
+            target: target.to_string(),
+            emoji: emoji.to_string(),
+        });
+    });
+    let edit_tx = command_tx.clone();
+    ui.on_edit_message(move |room_id, target, body| {
+        let _ = edit_tx.send(engine::Command::EditMessage {
+            room_id: room_id.to_string(),
+            target: target.to_string(),
+            body: body.to_string(),
+        });
+    });
     let selection_weak = ui.as_weak();
     let delete_tx = command_tx.clone();
     ui.on_delete_selected(move |eids| {
@@ -913,21 +1122,41 @@ fn run_ui(
         notify_native_ready();
     }
 
-    let ui_weak = ui.as_weak();
+    let pending_snapshot = Arc::new(Mutex::new(None::<engine::Snapshot>));
+    let update_pending = Arc::clone(&pending_snapshot);
     std::thread::Builder::new()
         .name("toloo-ui-updates".to_owned())
         .spawn(move || {
             while let Ok(snapshot) = update_rx.recv() {
-                let ui_weak = ui_weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui_weak.upgrade() {
-                        apply_snapshot(&ui, snapshot);
-                    }
-                });
+                if let Ok(mut slot) = update_pending.lock() {
+                    *slot = Some(snapshot);
+                }
             }
         })?;
 
+    let apply_timer = Timer::default();
+    let timer_state = Rc::clone(&ui_state);
+    let timer_ui = ui.as_weak();
+    let timer_pending = Arc::clone(&pending_snapshot);
+    apply_timer.start(
+        TimerMode::Repeated,
+        std::time::Duration::from_millis(50),
+        move || {
+            let Some(ui) = timer_ui.upgrade() else {
+                return;
+            };
+            let snapshot = timer_pending.lock().ok().and_then(|mut slot| slot.take());
+            let Some(snapshot) = snapshot else {
+                return;
+            };
+            if let Ok(mut state) = timer_state.try_borrow_mut() {
+                apply_snapshot(&ui, &mut state, snapshot);
+            }
+        },
+    );
+
     ui.run()?;
+    drop(apply_timer);
     Ok(())
 }
 

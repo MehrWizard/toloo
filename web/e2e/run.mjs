@@ -93,6 +93,11 @@ async function sendMessage(page, text) {
     );
     await page.click('[aria-label="Send message"]');
     await page.waitForMessage(text, 25000);
+    await page.wait(
+        `!document.querySelector(".composer")?.classList.contains("sending")`,
+        "send finished",
+        30000,
+    );
 }
 
 async function sendDm(page, text) {
@@ -281,6 +286,75 @@ async function main() {
                 `unexpected statuses: Bob=${bobState?.status} Alice=${aliceState?.status}`,
             );
         }
+
+        console.log("e2e: emoji picker and composer focus");
+        await alice.page.click('[aria-label="Emoji"]');
+        await alice.page.wait(
+            `!!document.querySelector(".emoji-keyboard")`,
+            "emoji keyboard",
+        );
+        await alice.page.click(".emoji-key");
+        const emojiDraft = await alice.page.evaluate(
+            `document.querySelector('[aria-label="Message"]').value`,
+        );
+        if (!emojiDraft) throw new Error("emoji did not reach the composer");
+        await alice.page.click('[aria-label="Emoji"]');
+        await alice.page.wait(
+            `document.activeElement === document.querySelector('[aria-label="Message"]')`,
+            "composer focus after emoji close",
+        );
+        await alice.page.setValue('[aria-label="Message"]', "");
+        const daySeparators = await alice.page.evaluate(
+            `document.querySelectorAll(".day-separator").length`,
+        );
+        if (daySeparators < 1) throw new Error("missing day separator");
+
+        console.log("e2e: scroll position and new-message pill");
+        await alice.page.cdp.send("Emulation.setDeviceMetricsOverride", {
+            width: 900,
+            height: 420,
+            deviceScaleFactor: 1,
+            mobile: false,
+        });
+        const scrollMessages = Array.from(
+            { length: 8 },
+            (_, index) => `Scroll message ${index + 1}`,
+        );
+        for (const text of scrollMessages) {
+            await sendMessage(bob.page, text);
+        }
+        await syncUntil(
+            alice.page,
+            `[...document.querySelectorAll(".bubble-text")].some((node) => node.textContent === ${JSON.stringify(scrollMessages.at(-1))})`,
+            "scroll messages",
+        );
+        await alice.page.evaluate(
+            `(() => {
+                const area = document.querySelector(".message-scroll");
+                area.scrollTop = 0;
+                area.dispatchEvent(new Event("scroll"));
+            })()`,
+        );
+        await sendMessage(bob.page, "New message while reading");
+        await syncUntil(
+            alice.page,
+            `[...document.querySelectorAll(".bubble-text")].some((node) => node.textContent === "New message while reading")`,
+            "new message while scrolled up",
+        );
+        await alice.page.wait(
+            `!!document.querySelector(".new-message-pill")`,
+            "new-message pill",
+        );
+        await alice.page.click(".new-message-pill");
+        await alice.page.wait(
+            `(() => {
+                const area = document.querySelector(".message-scroll");
+                return !document.querySelector(".new-message-pill")
+                    && area.scrollHeight - area.scrollTop - area.clientHeight < 32;
+            })()`,
+            "jump to bottom",
+        );
+        await alice.page.cdp.send("Emulation.clearDeviceMetricsOverride");
 
         console.log("e2e: encrypted DM message");
         const aliceKeys = await identityKeys(alice.page);

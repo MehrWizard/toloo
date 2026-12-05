@@ -140,7 +140,12 @@ export component AppWindow inherits Window {
     callback copy-text(string);
     callback copy-selected([string]);
     callback delete-selected([string]);
+    callback react-message(string, string, string);
+    callback edit-message(string, string, string);
     callback share-text(string);
+    callback save-scroll(string, length, bool);
+    in property <length> scroll-restore-y: 0px;
+    in property <bool> scroll-restore-bottom: true;
 
     private property <bool> dm-mode: root.active-dm != "";
     private property <bool> phone: root.width < 700px;
@@ -222,11 +227,6 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
         init => { key-scope.focus(); }
-        key-focus-timer := Timer {
-            interval: 100ms;
-            running: root.emoji-open && !key-scope.has-focus;
-            triggered => { key-scope.focus(); }
-        }
         KeyBinding {
             keys: @keys(Back);
             enabled: root.can-back;
@@ -238,7 +238,8 @@ export component AppWindow inherits Window {
             activated => { root.go-back(); }
         }
 
-        if root.phone && root.page == 0 : RoomsPane {
+        if root.phone : RoomsPane {
+            visible: root.page == 0;
             x: root.inset-left;
             y: root.inset-top;
             width: root.width - root.inset-left - root.inset-right;
@@ -290,7 +291,8 @@ export component AppWindow inherits Window {
             open-relays => { root.open-sheet(3); }
         }
 
-        if root.phone && root.page == 1 : ChatPane {
+        if root.phone : ChatPane {
+            visible: root.page == 1;
             x: root.inset-left;
             y: root.inset-top;
             width: root.width - root.inset-left - root.inset-right;
@@ -336,6 +338,17 @@ export component AppWindow inherits Window {
             copy-text(value) => { root.copy-text(value); }
             copy-selected(eids) => { root.copy-selected(eids); }
             delete-selected(eids) => { root.delete-selected(eids); }
+            react-message(room, target, emoji) => {
+                root.react-message(room, target, emoji);
+            }
+            edit-message(room, target, body) => {
+                root.edit-message(room, target, body);
+            }
+            save-scroll(key, y, bottom) => {
+                root.save-scroll(key, y, bottom);
+            }
+            restore-y: root.scroll-restore-y;
+            restore-bottom: root.scroll-restore-bottom;
             flag-message(room, target, category) => {
                 root.flag-message(room, target, category);
             }
@@ -448,6 +461,17 @@ export component AppWindow inherits Window {
                 copy-text(value) => { root.copy-text(value); }
                 copy-selected(eids) => { root.copy-selected(eids); }
                 delete-selected(eids) => { root.delete-selected(eids); }
+                react-message(room, target, emoji) => {
+                    root.react-message(room, target, emoji);
+                }
+                edit-message(room, target, body) => {
+                    root.edit-message(room, target, body);
+                }
+                save-scroll(key, y, bottom) => {
+                    root.save-scroll(key, y, bottom);
+                }
+                restore-y: root.scroll-restore-y;
+                restore-bottom: root.scroll-restore-bottom;
                 flag-message(room, target, category) => {
                     root.flag-message(room, target, category);
                 }

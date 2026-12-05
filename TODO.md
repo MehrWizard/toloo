@@ -50,6 +50,35 @@ git. Current remaining work, in priority order:
 
 ## Toloo app (2026-11-01)
 
+### Chat stabilization
+
+- [x] Native: persistent `VecModel`s with per-id reconciliation, coalesced
+      snapshot application, snapshot revisions, cached avatars, per-room
+      composer drafts, and optimistic pending/failed message snapshots.
+- [x] Native: stick-to-bottom scrolling, new-message pill, day separators,
+      lighter message bodies, larger action targets, menu clamping, and
+      persistent phone panes.
+- [x] Native: `room.react`/`room.edit` ingestion, reaction chips, quick-react
+      menu, and edit-in-composer flow with an explicit editing banner.
+- [x] Web: stable message references to avoid DOM churn, room-generation
+      guards, stick-to-bottom/new-message pill, day separators, read marks only
+      at the bottom, and room/DM state cleanup on navigation.
+- [x] Web: emoji insertion at the cursor, composer refocus after send/close,
+      DM emoji parity, and a shared emoji list.
+- [x] Verification: native reconciliation/reaction/edit tests and browser E2E
+      for emoji/focus, day separators, scroll-up while receiving, and the
+      new-message pill.
+- [x] Move native relay I/O off the command loop: room sync/publish, key-holder
+      commits, and private-message sync/send now run through a network worker
+      and return results to the engine event loop. Room switches and composer
+      input no longer wait behind relay timeouts. Blob transfers retain their
+      existing synchronous path because the UI is text-only.
+- [x] Native: restore per-room and per-DM scroll offsets on switch, falling
+      back to the bottom for keys without a saved position. Verified in a caged
+      niri session for rooms and encrypted DMs.
+- [ ] Validate soft-keyboard/IME behavior on physical Android hardware; the
+      emulator smoke cannot cover OEM keyboards.
+
 - [x] `toloo-app` crate: Slint UI + engine thread over `toloo-lib`; native
       WS/HTTP transports, local Pool, config persistence, room authority.
 - [x] Desktop build and engine tests (identity, restore, create room, send,

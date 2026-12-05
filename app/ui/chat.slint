@@ -41,6 +41,11 @@ export component ChatPane inherits Rectangle {
     callback delete-message(string, string);
     callback copy-selected([string]);
     callback delete-selected([string]);
+    callback react-message(string, string, string);
+    callback edit-message(string, string, string);
+    callback save-scroll(string, length, bool);
+    in property <length> restore-y: 0px;
+    in property <bool> restore-bottom: true;
 
     private property <string> menu-eid;
     private property <string> menu-author;
@@ -51,7 +56,7 @@ export component ChatPane inherits Rectangle {
     private property <length> menu-y: 0px;
     private property <length> menu-width: 224px;
     private property <length> menu-height: root.dm-mode ? 46px
-        : root.menu-mine ? 261px : 216px;
+        : root.menu-mine ? 333px : 256px;
     private property <length> room-menu-x: 0px;
     private property <length> room-menu-y: 0px;
     private property <length> room-menu-width: 224px;
@@ -61,6 +66,18 @@ export component ChatPane inherits Rectangle {
     private property <bool> selection-dragging: false;
     private property <length> selection-y: 0px;
     private property <int> selection-last-index: -1;
+    private property <int> known-count: 0;
+    private property <int> message-count: root.messages.length;
+    private property <bool> stick: true;
+    private property <int> scroll-ticks: 0;
+    private property <int> new-message-count: 0;
+    private property <string> editing-eid: "";
+    private property <[string]> quick-reactions: ["👍", "❤️", "😂", "🎉", "🔥"];
+    private property <length> observed-scroll: messages-scroll.content-y;
+    private property <bool> at-bottom: messages-scroll.content-height <= messages-scroll.height + 1px
+        || messages-scroll.content-y <= messages-scroll.height - messages-scroll.content-height + 32px;
+    private property <length> scroll-target: 0px;
+    private property <bool> scroll-target-bottom: true;
 
     public function toggle-message(eid: string) {
         let index = root.selected-eids.index-of(eid);
@@ -91,11 +108,54 @@ export component ChatPane inherits Rectangle {
 
     changed room-id-full => {
         root.clear-selected();
+        root.new-message-count = 0;
+        root.known-count = root.messages.length;
+        root.stick = root.restore-bottom;
+        root.scroll-target = root.restore-y;
+        root.scroll-target-bottom = root.restore-bottom;
+        root.scroll-ticks = 5;
+        root.editing-eid = "";
+        message-menu.close();
+        room-actions-menu.close();
+    }
+
+    changed message-count => {
+        if (root.message-count > root.known-count) {
+            let delta = root.message-count - root.known-count;
+            if (root.stick) {
+                root.scroll-target-bottom = true;
+                root.scroll-ticks = 5;
+                root.new-message-count = 0;
+            } else {
+                root.new-message-count += delta;
+            }
+        }
+        root.known-count = root.message-count;
+    }
+
+    changed observed-scroll => {
+        if (root.scroll-ticks == 0) {
+            root.stick = root.at-bottom;
+            if (root.stick) {
+                root.new-message-count = 0;
+            }
+            root.save-scroll(root.room-id-full, messages-scroll.content-y, root.at-bottom);
+            message-menu.close();
+        }
+    }
+
+    public function jump-to-bottom() {
+        root.new-message-count = 0;
+        root.stick = true;
+        root.scroll-target-bottom = true;
+        root.scroll-ticks = 5;
     }
 
     changed emoji-open => {
         if (root.emoji-open) {
             input-field.clear-field-focus();
+        } else {
+            input-field.focus-field();
         }
     }
 
@@ -239,8 +299,20 @@ export component ChatPane inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 vertical-scrollbar-policy: always-off;
-                for message[index] in root.messages : HorizontalLayout {
+                for message[index] in root.messages : VerticalLayout {
                     width: parent.width;
+                    spacing: 0px;
+                    if message.new-day : HorizontalLayout {
+                        height: 34px;
+                        alignment: center;
+                        Text {
+                            text: message.day-label;
+                            color: Theme.muted;
+                            font-size: Theme.font-xs;
+                        }
+                    }
+                    HorizontalLayout {
+                    width: 100%;
                     padding-left: 12px;
                     padding-right: 12px;
                     padding-top: index == 0 ? 12px : 0px;
@@ -289,23 +361,49 @@ export component ChatPane inherits Rectangle {
                             VerticalLayout {
                                 padding: 9px;
                                 spacing: 3px;
-                                if message.body != "" : TextInput {
+                                if message.body != "" : Text {
                                     text: message.body;
-                                    read-only: true;
-                                    single-line: false;
                                     color: Theme.text;
                                     font-size: Theme.font-ui;
                                     horizontal-alignment: root.rtl ? right : left;
                                     wrap: word-wrap;
-                                    selection-background-color: Theme.accent;
-                                    selection-foreground-color: #1a0d08;
+                                }
+                                if message.reactions.length > 0 : HorizontalLayout {
+                                    spacing: 4px;
+                                    for reaction in message.reactions : Rectangle {
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        border-width: 1px;
+                                        border-color: reaction.mine ? Theme.accent : Theme.border;
+                                        background: reaction.mine ? Theme.bubble-mine : Theme.bg;
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            spacing: 3px;
+                                            alignment: center;
+                                            Text {
+                                                text: reaction.emoji;
+                                                font-size: 13px;
+                                            }
+                                            Text {
+                                                text: "\{reaction.count}";
+                                                color: Theme.muted;
+                                                font-size: Theme.font-xs;
+                                            }
+                                        }
+                                    }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     cross-axis-alignment: center;
                                     Rectangle { horizontal-stretch: 1; min-width: 1px; }
+                                    if message.edited : Text {
+                                        text: "edited";
+                                        color: Theme.muted;
+                                        font-size: Theme.font-xs;
+                                    }
                                     Text {
-                                        text: message.new-day ? message.day-label + " · " + message.clock : message.clock;
+                                        text: message.clock;
                                         color: Theme.muted;
                                         font-size: Theme.font-xs;
                                     }
@@ -318,17 +416,19 @@ export component ChatPane inherits Rectangle {
                                     message-more := IconButton {
                                         icon: @image-url("../../assets/icons/more.svg");
                                         tint: Theme.muted;
-                                        button-size: 22px;
+                                        button-size: 32px;
                                         clicked => {
                                             root.menu-eid = message.eid;
                                             root.menu-author = message.author;
                                             root.menu-author-id = message.author-id;
                                             root.menu-body = message.body;
                                             root.menu-mine = message.mine;
-                                            root.menu-x = message-more.absolute-position.x - root.absolute-position.x
+                                            let desired-x = message-more.absolute-position.x - root.absolute-position.x
                                                 + (root.rtl ? 0px : message-more.width - root.menu-width);
-                                            root.menu-y = message-more.absolute-position.y - root.absolute-position.y
+                                            let desired-y = message-more.absolute-position.y - root.absolute-position.y
                                                 + message-more.height + 2px;
+                                            root.menu-x = max(8px, min(desired-x, root.width - root.menu-width - 8px));
+                                            root.menu-y = max(8px, min(desired-y, root.height - root.menu-height - 8px));
                                             message-menu.show();
                                         }
                                     }
@@ -347,6 +447,45 @@ export component ChatPane inherits Rectangle {
                         drag(y) => { root.selection-y = y - root.absolute-position.y; }
                         released => { root.selection-dragging = false; }
                     }
+                    }
+                }
+            }
+
+            scroll-timer := Timer {
+                interval: 16ms;
+                running: root.scroll-ticks > 0;
+                triggered => {
+                    messages-scroll.content-y = root.scroll-target-bottom
+                        ? min(0px, messages-scroll.height - messages-scroll.content-height)
+                        : root.scroll-target;
+                    root.scroll-ticks -= 1;
+                }
+            }
+
+            if root.new-message-count > 0 : Rectangle {
+                width: 164px;
+                height: 34px;
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 12px;
+                border-radius: 17px;
+                background: Theme.accent;
+                drop-shadow-blur: 12px;
+                drop-shadow-color: #00000055;
+                drop-shadow-offset-y: 3px;
+
+                Text {
+                    text: root.new-message-count == 1
+                        ? "1 new message"
+                        : "\{root.new-message-count} new messages";
+                    color: #1a0d08;
+                    font-size: Theme.font-xs;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    width: 100%;
+                    height: 100%;
+                }
+                TouchArea {
+                    clicked => { root.jump-to-bottom(); }
                 }
             }
 
@@ -375,6 +514,29 @@ export component ChatPane inherits Rectangle {
                 padding-right: 10px;
                 padding-top: 8px;
                 padding-bottom: 8px;
+                if root.editing-eid != "" : HorizontalLayout {
+                    height: 24px;
+                    spacing: 6px;
+                    Text {
+                        text: "Editing message";
+                        color: Theme.accent;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: "Cancel";
+                        color: Theme.muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        clicked => {
+                            root.editing-eid = "";
+                            root.message-input = "";
+                        }
+                    }
+                }
                 HorizontalLayout {
                     spacing: 8px;
                     emoji-button := IconButton {
@@ -409,12 +571,16 @@ export component ChatPane inherits Rectangle {
                             field-height: 40px;
                             accepted => {
                                 if (root.can-send) {
-                                    if root.dm-mode {
+                                    if (root.editing-eid != "") {
+                                        root.edit-message(root.room-id-full, root.editing-eid, root.message-input);
+                                        root.editing-eid = "";
+                                    } else if root.dm-mode {
                                         root.send-dm(root.message-input);
                                     } else {
                                         root.send-message(root.message-input);
                                     }
                                     root.message-input = "";
+                                    input-field.focus-field();
                                 }
                             }
                         }
@@ -443,12 +609,16 @@ export component ChatPane inherits Rectangle {
                         TouchArea {
                             enabled: root.can-send;
                             clicked => {
-                                if root.dm-mode {
+                                if (root.editing-eid != "") {
+                                    root.edit-message(root.room-id-full, root.editing-eid, root.message-input);
+                                    root.editing-eid = "";
+                                } else if root.dm-mode {
                                     root.send-dm(root.message-input);
                                 } else {
                                     root.send-message(root.message-input);
                                 }
                                 root.message-input = "";
+                                input-field.focus-field();
                             }
                         }
                     }
@@ -530,12 +700,47 @@ export component ChatPane inherits Rectangle {
                 padding: 4px;
                 spacing: 2px;
 
+                if !root.dm-mode : HorizontalLayout {
+                    height: 38px;
+                    spacing: 2px;
+                    for emoji in root.quick-reactions : Rectangle {
+                        width: 38px;
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
+                        background: emoji-touch.pressed ? Theme.surface-2 : transparent;
+                        Text {
+                            text: emoji;
+                            font-size: 19px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            width: 100%;
+                            height: 100%;
+                        }
+                        emoji-touch := TouchArea {
+                            clicked => {
+                                message-menu.close();
+                                root.react-message(root.room-id-full, root.menu-eid, emoji);
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; min-width: 1px; }
+                }
                 DropdownItem {
                     icon: @image-url("../../assets/icons/copy.svg");
                     label: "Copy message text";
                     clicked => {
                         message-menu.close();
                         root.copy-text(root.menu-body);
+                    }
+                }
+                if !root.dm-mode && root.menu-mine : DropdownItem {
+                    icon: @image-url("../../assets/icons/edit.svg");
+                    label: "Edit message";
+                    clicked => {
+                        message-menu.close();
+                        root.editing-eid = root.menu-eid;
+                        root.message-input = root.menu-body;
+                        input-field.focus-field();
                     }
                 }
                 if !root.dm-mode : DropdownItem {
