@@ -159,6 +159,14 @@ export component ChatPane inherits Rectangle {
         }
     }
 
+    changed input-field.focused => {
+        // The emoji panel replaces the keyboard; focusing the field switches
+        // back to typing and closes the panel.
+        if (input-field.focused && root.emoji-open) {
+            root.emoji-open = false;
+        }
+    }
+
     changed focus-request => {
         input-field.focus-field();
     }
@@ -506,14 +514,13 @@ export component ChatPane inherits Rectangle {
             }
         }
 
-        Rectangle { height: 1px; background: Theme.border; }
         Rectangle {
             background: Theme.bg;
             VerticalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 8px;
-                padding-bottom: 8px;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
                 if root.editing-eid != "" : HorizontalLayout {
                     height: 24px;
                     spacing: 6px;
@@ -537,31 +544,41 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                 }
-                HorizontalLayout {
-                    spacing: 8px;
-                    emoji-button := IconButton {
-                        icon: @image-url("../../assets/icons/emoji.svg");
-                        tint: Theme.text-2;
-                        button-size: 40px;
-                        layout-order: root.rtl ? 2 : 0;
-                        clicked => {
-                            if (root.has-room) {
-                                if (root.emoji-open) {
-                                    root.emoji-open = false;
-                                    input-field.focus-field();
-                                } else {
-                                    root.emoji-open = true;
+                Rectangle {
+                    height: 48px;
+                    border-radius: 24px;
+                    border-width: 1px;
+                    border-color: input-field.focused
+                        ? Theme.border-strong : Theme.border;
+                    background: Theme.surface;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 2px;
+                        cross-axis-alignment: center;
+                        emoji-button := IconButton {
+                            icon: @image-url("../../assets/icons/emoji.svg");
+                            tint: input-field.focused ? Theme.text : Theme.text-2;
+                            button-size: 40px;
+                            layout-order: root.rtl ? 2 : 0;
+                            clicked => {
+                                if (root.has-room) {
+                                    if (root.emoji-open) {
+                                        root.emoji-open = false;
+                                        input-field.focus-field();
+                                    } else {
+                                        root.emoji-open = true;
+                                    }
                                 }
                             }
                         }
-                    }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 40px;
-                        layout-order: 1;
                         input-field := TextField {
-                            width: 100%;
-                            height: 100%;
+                            horizontal-stretch: 1;
+                            height: 40px;
+                            layout-order: 1;
+                            fill: transparent;
+                            stroke: transparent;
+                            inset-x: 6px;
                             text <=> root.message-input;
                             placeholder: root.dm-mode
                                 ? "Encrypted message…"
@@ -580,45 +597,43 @@ export component ChatPane inherits Rectangle {
                                         root.send-message(root.message-input);
                                     }
                                     root.message-input = "";
-                                    input-field.focus-field();
+                                    if (!root.emoji-open) {
+                                        input-field.focus-field();
+                                    }
                                 }
                             }
                         }
-                        if root.emoji-open : TouchArea {
-                            clicked => {
-                                root.emoji-open = false;
-                                input-field.focus-field();
+                        Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            border-radius: 19px;
+                            layout-order: root.rtl ? 0 : 2;
+                            background: root.can-send
+                                ? Theme.accent : Theme.surface-2;
+                            AppIcon {
+                                source: @image-url("../../assets/icons/send.svg");
+                                width: 17px;
+                                height: 17px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                tint: root.can-send ? #1a0d08 : Theme.muted;
                             }
-                        }
-                    }
-                    Rectangle {
-                        width: 44px;
-                        height: 40px;
-                        layout-order: root.rtl ? 0 : 2;
-                        border-radius: Theme.radius-sm;
-                        background: root.can-send
-                            ? Theme.accent : Theme.surface-2;
-                        AppIcon {
-                            source: @image-url("../../assets/icons/send.svg");
-                            width: 19px;
-                            height: 19px;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            tint: root.can-send ? #1a0d08 : Theme.muted;
-                        }
-                        TouchArea {
-                            enabled: root.can-send;
-                            clicked => {
-                                if (root.editing-eid != "") {
-                                    root.edit-message(root.room-id-full, root.editing-eid, root.message-input);
-                                    root.editing-eid = "";
-                                } else if root.dm-mode {
-                                    root.send-dm(root.message-input);
-                                } else {
-                                    root.send-message(root.message-input);
+                            TouchArea {
+                                enabled: root.can-send;
+                                clicked => {
+                                    if (root.editing-eid != "") {
+                                        root.edit-message(root.room-id-full, root.editing-eid, root.message-input);
+                                        root.editing-eid = "";
+                                    } else if root.dm-mode {
+                                        root.send-dm(root.message-input);
+                                    } else {
+                                        root.send-message(root.message-input);
+                                    }
+                                    root.message-input = "";
+                                    if (!root.emoji-open) {
+                                        input-field.focus-field();
+                                    }
                                 }
-                                root.message-input = "";
-                                input-field.focus-field();
                             }
                         }
                     }

@@ -246,6 +246,10 @@ export component TextField inherits Rectangle {
     in property <bool> rtl: false;
     in property <bool> password: false;
     in property <length> field-height: 40px;
+    in property <brush> fill: Theme.bg;
+    in property <brush> stroke: Theme.border;
+    in property <length> inset-x: 11px;
+    out property <bool> focused: input.has-focus;
     callback edited();
     callback accepted();
 
@@ -255,13 +259,13 @@ export component TextField inherits Rectangle {
     height: field-height;
     border-radius: Theme.radius-sm;
     border-width: 1px;
-    border-color: root.enabled ? Theme.border : Theme.surface-2;
-    background: Theme.bg;
+    border-color: root.enabled ? root.stroke : Theme.surface-2;
+    background: root.fill;
 
     input := TextInput {
-        x: 11px;
+        x: root.inset-x;
         y: (parent.height - self.height) / 2;
-        width: parent.width - 22px;
+        width: parent.width - 2 * root.inset-x;
         height: parent.height - 8px;
         text <=> root.text;
         enabled: root.enabled;
@@ -277,9 +281,9 @@ export component TextField inherits Rectangle {
         accepted => { root.accepted(); }
     }
     if root.text == "" : Text {
-        x: 11px;
+        x: root.inset-x;
         y: (parent.height - self.height) / 2;
-        width: parent.width - 22px;
+        width: parent.width - 2 * root.inset-x;
         text: root.placeholder;
         color: Theme.muted;
         font-size: Theme.font-ui;
