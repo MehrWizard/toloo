@@ -394,6 +394,9 @@ async function main() {
             `!!document.querySelector(".emoji-keyboard")`,
             "emoji keyboard",
         );
+        if (ARTIFACTS) {
+            await alice.page.screenshot(path.join(ARTIFACTS, "emoji.png"));
+        }
         const emojiCategories = await alice.page.evaluate(
             `document.querySelectorAll(".emoji-categories button").length`,
         );
@@ -402,6 +405,16 @@ async function main() {
         await alice.page.wait(
             `[...document.querySelectorAll(".emoji-key")].some((node) => node.textContent === "🍕")`,
             "emoji search result",
+        );
+        await alice.page.setValue('[aria-label="Search emoji"]', "خنده");
+        await alice.page.wait(
+            `document.querySelectorAll(".emoji-key").length > 0`,
+            "Persian emoji search",
+        );
+        await alice.page.setValue('[aria-label="Search emoji"]', "pizza");
+        await alice.page.wait(
+            `[...document.querySelectorAll(".emoji-key")].some((node) => node.textContent === "🍕")`,
+            "emoji search result again",
         );
         await alice.page.click(".emoji-key");
         const emojiDraft = await alice.page.evaluate(
