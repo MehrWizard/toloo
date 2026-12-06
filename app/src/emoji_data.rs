@@ -452,7 +452,7 @@ pub static CATEGORIES: &[EmojiCategory] = &[
     EmojiCategory {
         id: "symbols",
         title: "Symbols",
-        glyph: "❤️",
+        glyph: "💯",
         emojis: &[
             EmojiEntry { emoji: "🧡", name: "orange heart", keywords: "love قلب نارنجی corazón naranja" },
             EmojiEntry { emoji: "💛", name: "yellow heart", keywords: "love" },

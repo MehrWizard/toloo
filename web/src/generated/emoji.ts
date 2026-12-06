@@ -452,7 +452,7 @@ export const EMOJI_CATEGORIES: EmojiCategory[] = [
     {
         id: "symbols",
         title: "Symbols",
-        glyph: "❤️",
+        glyph: "💯",
         emojis: [
             { emoji: "🧡", name: "orange heart", keywords: "love قلب نارنجی corazón naranja" },
             { emoji: "💛", name: "yellow heart", keywords: "love" },
