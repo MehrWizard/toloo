@@ -160,6 +160,18 @@ p {
         border-color 120ms ease;
 }
 
+.icon-button.compose-button {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-ink);
+}
+
+.icon-button.compose-button:hover {
+    background: var(--accent-strong);
+}
+
 .primary-button {
     min-height: var(--touch-target);
     padding: 0 14px;

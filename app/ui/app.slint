@@ -77,6 +77,7 @@ export component AppWindow inherits Window {
     in-out property <string> import-input: "";
     in-out property <string> message-input: "";
     in-out property <bool> emoji-open: false;
+    private property <string> room-sheet-mode: "create";
     in-out property <int> focus-request: 0;
     in-out property <string> passphrase: "";
     in-out property <string> identity-input: "";
@@ -280,7 +281,14 @@ export component AppWindow inherits Window {
             leave-room(id) => { root.leave-room(id); }
             remove-room(id) => { root.remove-room(id); }
             search-changed(query) => { root.search-changed(query); }
-            add-room => { root.open-sheet(1); }
+            add-room => {
+                root.room-sheet-mode = "create";
+                root.open-sheet(1);
+            }
+            open-join-room => {
+                root.room-sheet-mode = "join";
+                root.open-sheet(1);
+            }
             import-room => { root.open-sheet(2); }
             new-dm => { root.open-sheet(7); }
             open-settings => { root.open-sheet(3); }
@@ -409,7 +417,14 @@ export component AppWindow inherits Window {
                 leave-room(id) => { root.leave-room(id); }
                 remove-room(id) => { root.remove-room(id); }
                 search-changed(query) => { root.search-changed(query); }
-                add-room => { root.open-sheet(1); }
+                add-room => {
+                    root.room-sheet-mode = "create";
+                    root.open-sheet(1);
+                }
+                open-join-room => {
+                    root.room-sheet-mode = "join";
+                    root.open-sheet(1);
+                }
                 import-room => { root.open-sheet(2); }
                 new-dm => { root.open-sheet(7); }
                 open-settings => { root.open-sheet(3); }
@@ -576,6 +591,7 @@ export component AppWindow inherits Window {
                 if root.sheet == 1 : AddRoomSheet {
                     create-name <=> root.create-room-name;
                     join-input <=> root.join-input;
+                    mode: root.room-sheet-mode;
                     close => { root.close-sheet(); }
                     create-room(name) => {
                         root.create-room(name);

@@ -34,6 +34,26 @@ export component IconButton inherits Rectangle {
     }
 }
 
+export component ComposeButton inherits Rectangle {
+    callback clicked();
+
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: touch.pressed ? Theme.accent-strong : Theme.accent;
+
+    AppIcon {
+        source: @image-url("../../assets/icons/plus.svg");
+        icon-size: 18px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        tint: Theme.accent-ink;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 export component PrimaryButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;

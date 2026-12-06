@@ -21,7 +21,8 @@ import {
 
 export function Sidebar(props: {
     client: TolooClient;
-    onAddRoom: () => void;
+    onNewRoom: () => void;
+    onJoinRoom: () => void;
     onImportRoom: () => void;
     onNewDm: () => void;
     onSettings: () => void;
@@ -33,6 +34,10 @@ export function Sidebar(props: {
     const [query, setQuery] = createSignal("");
     const [menu, setMenu] = createSignal<{
         room: RoomRecord;
+        x: number;
+        y: number;
+    } | null>(null);
+    const [composeMenu, setComposeMenu] = createSignal<{
         x: number;
         y: number;
     } | null>(null);
@@ -159,10 +164,15 @@ export function Sidebar(props: {
                 </button>
                 <button
                     type="button"
-                    class="icon-button accent"
-                    aria-label="New room"
-                    title="New room"
-                    onClick={props.onAddRoom}
+                    class="icon-button compose-button"
+                    aria-label="New message, room, or join"
+                    aria-haspopup="menu"
+                    aria-expanded={composeMenu() !== null}
+                    title="Start something new"
+                    onClick={(event) => {
+                        const position = menuPosition(event.currentTarget);
+                        setComposeMenu(position);
+                    }}
                 >
                     <PlusIcon />
                 </button>
@@ -267,15 +277,6 @@ export function Sidebar(props: {
             <section class="dm-section">
                 <div class="dm-section-head">
                     <span>Direct messages</span>
-                    <button
-                        type="button"
-                        class="icon-button subtle"
-                        aria-label="New direct message"
-                        title="New direct message"
-                        onClick={props.onNewDm}
-                    >
-                        <UserIcon size={16} />
-                    </button>
                 </div>
                 <div class="dm-list">
                     <Show
@@ -358,6 +359,32 @@ export function Sidebar(props: {
                         y={state().y}
                         entries={entries(state().room)}
                         onClose={() => setMenu(null)}
+                    />
+                )}
+            </Show>
+            <Show when={composeMenu()}>
+                {(state) => (
+                    <DropdownMenu
+                        x={state().x}
+                        y={state().y}
+                        entries={[
+                            {
+                                label: "New message",
+                                icon: <UserIcon />,
+                                onSelect: () => props.onNewDm(),
+                            },
+                            {
+                                label: "New room",
+                                icon: <PlusIcon />,
+                                onSelect: () => props.onNewRoom(),
+                            },
+                            {
+                                label: "Join room",
+                                icon: <InboxIcon />,
+                                onSelect: () => props.onJoinRoom(),
+                            },
+                        ]}
+                        onClose={() => setComposeMenu(null)}
                     />
                 )}
             </Show>

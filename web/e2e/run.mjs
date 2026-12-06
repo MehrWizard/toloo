@@ -69,8 +69,14 @@ async function setupClient(page, relayUrl) {
     await page.wait(`!document.querySelector(".modal-panel")`, "settings closed");
 }
 
+async function openCompose(page, item) {
+    await page.click('[aria-label="New message, room, or join"]');
+    await page.wait(`!!document.querySelector(".dropdown")`, "compose menu");
+    await page.clickText(".dropdown-item", item);
+}
+
 async function createRoom(page) {
-    await page.click('[aria-label="New room"]');
+    await openCompose(page, "New room");
     await page.wait(
         `!!document.querySelector('input[placeholder="Room name (optional)"]')`,
         "new room modal",
@@ -125,7 +131,7 @@ async function identityKeys(page) {
 }
 
 async function addDmContact(page, keys, name) {
-    await page.click('[aria-label="New direct message"]');
+    await openCompose(page, "New message");
     await page.wait(
         `!!document.querySelector('input[placeholder="Signing public key"]')`,
         "new DM modal",
@@ -183,7 +189,7 @@ async function readInvite(page) {
 }
 
 async function joinRoom(page, invite) {
-    await page.click('[aria-label="New room"]');
+    await openCompose(page, "Join room");
     await page.wait(
         `!!document.querySelector('input[placeholder="toloo:// invite or room key"]')`,
         "join room modal",

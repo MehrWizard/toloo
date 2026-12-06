@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Divider, DropdownItem, DropdownSeparator, IconButton, TextField } from "components.slint";
+import { Avatar, ComposeButton, Divider, DropdownItem, DropdownSeparator, IconButton, TextField } from "components.slint";
 import { DmRow, RoomRow } from "models.slint";
 
 export component RoomsPane inherits Rectangle {
@@ -25,6 +25,7 @@ export component RoomsPane inherits Rectangle {
     callback leave-room(string);
     callback remove-room(string);
     callback add-room();
+    callback open-join-room();
     callback import-room();
     callback new-dm();
     callback select-dm(string);
@@ -39,6 +40,10 @@ export component RoomsPane inherits Rectangle {
     private property <length> menu-y: 0px;
     private property <length> menu-width: 224px;
     private property <length> menu-height: 303px;
+    private property <length> compose-menu-x: 0px;
+    private property <length> compose-menu-y: 0px;
+    private property <length> compose-menu-width: 196px;
+    private property <length> compose-menu-height: 132px;
 
     background: Theme.surface;
     height: 100%;
@@ -85,11 +90,21 @@ export component RoomsPane inherits Rectangle {
                     layout-order: root.rtl ? 1 : 3;
                     clicked => { root.import-room(); }
                 }
-                IconButton {
-                    icon: @image-url("../../assets/icons/plus.svg");
-                    tint: Theme.accent;
+                compose-button := ComposeButton {
                     layout-order: root.rtl ? 0 : 4;
-                    clicked => { root.add-room(); }
+                    clicked => {
+                        root.compose-menu-x = max(
+                            8px,
+                            min(
+                                compose-button.absolute-position.x - root.absolute-position.x
+                                    + (root.rtl ? 0px : compose-button.width - root.compose-menu-width),
+                                root.width - root.compose-menu-width - 8px,
+                            ),
+                        );
+                        root.compose-menu-y = compose-button.absolute-position.y
+                            - root.absolute-position.y + compose-button.height + 4px;
+                        compose-menu.show();
+                    }
                 }
             }
         }
@@ -250,12 +265,6 @@ export component RoomsPane inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     horizontal-alignment: root.rtl ? right : left;
-                }
-                IconButton {
-                    icon: @image-url("../../assets/icons/plus.svg");
-                    tint: Theme.accent;
-                    button-size: 28px;
-                    clicked => { root.new-dm(); }
                 }
             }
         }
@@ -451,6 +460,56 @@ export component RoomsPane inherits Rectangle {
                     clicked => {
                         room-menu.close();
                         root.remove-room(root.menu-room-id);
+                    }
+                }
+            }
+        }
+    }
+
+    compose-menu := PopupWindow {
+        width: root.compose-menu-width;
+        height: root.compose-menu-height;
+        x: root.compose-menu-x;
+        y: root.compose-menu-y;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.surface;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000088;
+            drop-shadow-offset-y: 6px;
+
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+
+                DropdownItem {
+                    icon: @image-url("../../assets/icons/user.svg");
+                    label: "New message";
+                    clicked => {
+                        compose-menu.close();
+                        root.new-dm();
+                    }
+                }
+                DropdownItem {
+                    icon: @image-url("../../assets/icons/plus.svg");
+                    label: "New room";
+                    clicked => {
+                        compose-menu.close();
+                        root.add-room();
+                    }
+                }
+                DropdownItem {
+                    icon: @image-url("../../assets/icons/inbox.svg");
+                    label: "Join room";
+                    clicked => {
+                        compose-menu.close();
+                        root.open-join-room();
                     }
                 }
             }

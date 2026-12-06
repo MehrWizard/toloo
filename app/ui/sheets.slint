@@ -9,9 +9,18 @@ export component AddRoomSheet inherits Rectangle {
     height: 100%;
     in-out property <string> create-name: "";
     in-out property <string> join-input: "";
+    in property <string> mode: "create";
     callback close();
     callback create-room(string);
     callback join-room(string);
+
+    init => {
+        if (root.mode == "join") {
+            join-field.focus-field();
+        } else {
+            create-field.focus-field();
+        }
+    }
 
     background: transparent;
 
@@ -37,7 +46,7 @@ export component AddRoomSheet inherits Rectangle {
         Divider {}
 
         FieldLabel { text: "CREATE"; }
-        TextField {
+        create-field := TextField {
             text <=> root.create-name;
             placeholder: "Room name (optional)";
             accepted => { root.create-room(root.create-name); }
@@ -49,7 +58,7 @@ export component AddRoomSheet inherits Rectangle {
 
         Divider {}
         FieldLabel { text: "JOIN"; }
-        TextField {
+        join-field := TextField {
             text <=> root.join-input;
             placeholder: "toloo:// invite or room key";
             accepted => { root.join-room(root.join-input); }

@@ -436,6 +436,7 @@ export function SettingsModal(props: {
 
 export function AddRoomModal(props: {
     client: TolooClient;
+    mode: "create" | "join";
     onClose: () => void;
     onCreated: (room: RoomRecord) => void;
 }): JSX.Element {
@@ -482,6 +483,7 @@ export function AddRoomModal(props: {
                 <input
                     type="text"
                     placeholder="Room name (optional)"
+                    autofocus={props.mode === "create"}
                     value={name()}
                     onInput={(event) => setName(event.currentTarget.value)}
                 />
@@ -501,6 +503,7 @@ export function AddRoomModal(props: {
                     type="text"
                     spellcheck={false}
                     placeholder="toloo:// invite or room key"
+                    autofocus={props.mode === "join"}
                     value={joinInput()}
                     onInput={(event) => setJoinInput(event.currentTarget.value)}
                 />

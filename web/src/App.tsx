@@ -29,7 +29,9 @@ export default function App(): JSX.Element {
         "rooms",
     );
     const [settingsOpen, setSettingsOpen] = createSignal(false);
-    const [addRoomOpen, setAddRoomOpen] = createSignal(false);
+    const [addRoomMode, setAddRoomMode] = createSignal<"create" | "join" | null>(
+        null,
+    );
     const [newDmOpen, setNewDmOpen] = createSignal(false);
     const [importOpen, setImportOpen] = createSignal(false);
     const [renameRoom, setRenameRoom] = createSignal<RoomRecord | null>(null);
@@ -66,8 +68,8 @@ export default function App(): JSX.Element {
         });
     });
 
-    function openAddRoom(): void {
-        setAddRoomOpen(true);
+    function openAddRoom(mode: "create" | "join"): void {
+        setAddRoomMode(mode);
     }
 
     return (
@@ -97,7 +99,8 @@ export default function App(): JSX.Element {
             <div class="app-shell" data-page={mobilePage()}>
                 <Sidebar
                     client={client}
-                    onAddRoom={openAddRoom}
+                    onNewRoom={() => openAddRoom("create")}
+                    onJoinRoom={() => openAddRoom("join")}
                     onImportRoom={() => setImportOpen(true)}
                     onNewDm={() => setNewDmOpen(true)}
                     onSettings={() => setSettingsOpen(true)}
@@ -139,12 +142,15 @@ export default function App(): JSX.Element {
                     onClose={() => setSettingsOpen(false)}
                 />
             </Show>
-            <Show when={addRoomOpen()}>
-                <AddRoomModal
-                    client={client}
-                    onClose={() => setAddRoomOpen(false)}
-                    onCreated={() => setAddRoomOpen(false)}
-                />
+            <Show when={addRoomMode()}>
+                {(mode) => (
+                    <AddRoomModal
+                        client={client}
+                        mode={mode()}
+                        onClose={() => setAddRoomMode(null)}
+                        onCreated={() => setAddRoomMode(null)}
+                    />
+                )}
             </Show>
             <Show when={newDmOpen()}>
                 <NewDmModal
