@@ -6,3 +6,5 @@ dist/
 
 __pycache__/
 *.pyc
+
+/web/e2e/artifacts/
