@@ -28,6 +28,7 @@ function icon(name: IconName): Component<IconProps> {
     };
 }
 
+export const AppsIcon = icon("apps");
 export const ArrowLeftIcon = icon("back");
 export const BlockIcon = icon("block");
 export const CheckIcon = icon("check");
@@ -50,6 +51,7 @@ export const SendIcon = icon("send");
 export const SettingsIcon = icon("settings");
 export const ShareIcon = icon("share");
 export const ShieldIcon = icon("shield");
+export const SignalIcon = icon("signal");
 export const SyncIcon = icon("sync");
 export const TrashIcon = icon("trash");
 export const UserIcon = icon("user");

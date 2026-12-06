@@ -43,25 +43,32 @@ composer, encryption states, or relay settings.
    key. The chat header has no create button.
 3. **Tabs before search.** `Messages` and `Mini Apps` sit above the search
    field. Search only applies to the active tab.
-4. **Actions are grouped.** Message menus start with five quick reactions,
+4. **Avatars are rounded squares.** A palette-tinted square with a 28% corner
+   radius keeps identicons legible at small sizes.
+5. **Relay health is ambient.** The inbox header shows a signal icon and the
+   best measured sync RTT (`≤150 ms` green, `≤400 ms` yellow, above that red).
+   There is no separate relay status footer.
+6. **Emoji search is multilingual.** Keywords include Persian, Arabic, Spanish,
+   French, German, and English aliases; diacritics are ignored on the web.
+7. **Actions are grouped.** Message menus start with five quick reactions,
    then Copy, then destructive/reporting actions, then author trust actions.
    Never ship protocol jargon such as "Attest +" in the UI.
-5. **Tokens, not literals.** Colors, radii, motion durations, and breakpoints
+8. **Tokens, not literals.** Colors, radii, motion durations, and breakpoints
    come from `assets/contract.json`. A hard-coded hex or duration in a client
    is a bug.
-6. **Motion clarifies, never blocks.** Entrances use opacity + a small
+9. **Motion clarifies, never blocks.** Entrances use opacity + a small
    translate/scale, 120–180 ms, ease-out. No animation may delay input,
    scrolling, or message delivery.
-7. **Reduced motion is a first-class mode.** Native `animations` and web
+10. **Reduced motion is a first-class mode.** Native `animations` and web
    `data-motion="reduced"` must collapse transitions to near-zero. The web
    client also honors `prefers-reduced-motion`.
-8. **Text scales.** Message bodies use the theme text color at the contract
+11. **Text scales.** Message bodies use the theme text color at the contract
    size; no fixed-width bubbles. Long words wrap; the composer grows to a
    capped height.
-9. **Hit targets stay usable.** Primary icon buttons are at least 36 px on
+12. **Hit targets stay usable.** Primary icon buttons are at least 36 px on
    desktop and 44 px on touch layouts; the composer and send button follow the
    shared touch target.
-10. **Privacy settings are honest.** Notification privacy (sender name,
+13. **Privacy settings are honest.** Notification privacy (sender name,
     message preview) changes the actual notification payload, not just a
     label.
 
@@ -69,9 +76,9 @@ composer, encryption states, or relay settings.
 
 | Token group | Values |
 | --- | --- |
-| Themes | Ember (default), Midnight, Daylight |
+| Themes | Ember Orange (default), Midnight Blue, Daylight Sand, Forest Green, Plum Violet, Rose Red |
 | Chat backgrounds | Plain, Dots, Grid, Waves |
-| Motion | fast 120 ms, base 180 ms, slow 260 ms, standard ease-out curve |
+| Motion | fast 90 ms, base 140 ms, slow 200 ms, spring-out curve |
 | Breakpoints | phone ≤ 699 px, tablet ≤ 1023 px |
 | Sidebar tabs | Messages, Mini Apps |
 
@@ -92,6 +99,10 @@ contract.
   layout bounds (FAB inside the sidebar, no horizontal overflow, composer not
   clipped), theme/pattern/motion persistence, quick reactions, and the
   message-menu labels.
+- **Theme picker** shows palette swatches plus the color-bearing theme name.
+- **Latency indicator** is covered by layout tests; its value comes from real
+  sync round-trips.
+- **Emoji search** unit tests cover English, Persian, Spanish, and diacritics.
 - **Screenshots**: set `TOLOO_E2E_ARTIFACTS=/path` to capture `inbox.png` and
   `chat.png` from the E2E run for visual review.
 - **Reduced motion**: the E2E toggles the appearance setting and asserts the

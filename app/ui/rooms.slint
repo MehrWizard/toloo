@@ -16,6 +16,7 @@ export component RoomsPane inherits Rectangle {
     in property <bool> phone: false;
     in property <bool> rtl: false;
     in property <bool> animations: true;
+    in property <int> latency-ms: -1;
     in-out property <string> search: "";
     in-out property <string> sidebar-tab: "messages";
     callback select-room(string);
@@ -46,6 +47,10 @@ export component RoomsPane inherits Rectangle {
     private property <length> compose-menu-y: 0px;
     private property <length> compose-menu-width: 212px;
     private property <length> compose-menu-height: 176px;
+    private property <brush> latency-color: root.latency-ms < 0
+        ? Theme.muted
+        : root.latency-ms <= 150 ? Theme.success
+        : root.latency-ms <= 400 ? Theme.warn : Theme.danger;
 
     background: Theme.surface;
     height: 100%;
@@ -93,11 +98,36 @@ export component RoomsPane inherits Rectangle {
                         horizontal-alignment: root.rtl ? right : left;
                     }
                 }
-                IconButton {
-                    icon: @image-url("../../assets/icons/settings.svg");
-                    tint: Theme.text-2;
+                latency-button := Rectangle {
+                    width: 62px;
+                    height: 30px;
+                    border-radius: 15px;
+                    border-width: 1px;
+                    border-color: root.latency-ms < 0 ? Theme.border : root.latency-color;
+                    background: latency-touch.pressed ? Theme.surface-2 : transparent;
                     layout-order: root.rtl ? 0 : 2;
-                    clicked => { root.open-settings(); }
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 4px;
+                        alignment: center;
+                        AppIcon {
+                            source: @image-url("../../assets/icons/signal.svg");
+                            icon-size: 14px;
+                            tint: root.latency-color;
+                        }
+                        Text {
+                            text: root.latency-ms < 0 ? "—ms" : "\{root.latency-ms}ms";
+                            color: root.latency-color;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    latency-touch := TouchArea {
+                        clicked => { root.open-relays(); }
+                    }
                 }
             }
         }
@@ -312,7 +342,7 @@ export component RoomsPane inherits Rectangle {
                     border-radius: 20px;
                     background: Theme.surface-2;
                     AppIcon {
-                        source: @image-url("../../assets/icons/logo.svg");
+                        source: @image-url("../../assets/icons/apps.svg");
                         icon-size: 30px;
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
@@ -337,33 +367,6 @@ export component RoomsPane inherits Rectangle {
         }
 
         Divider {}
-
-        Rectangle {
-            height: 40px;
-            background: Theme.surface;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 8px;
-                spacing: 7px;
-                cross-axis-alignment: center;
-                Text {
-                    text: root.status;
-                    color: Theme.text-2;
-                    font-size: Theme.font-xs;
-                    vertical-alignment: center;
-                    layout-order: root.rtl ? 2 : 0;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-                IconButton {
-                    icon: @image-url("../../assets/icons/relay.svg");
-                    tint: Theme.muted;
-                    button-size: 30px;
-                    layout-order: root.rtl ? 0 : 1;
-                    clicked => { root.open-relays(); }
-                }
-            }
-        }
     }
 
     fab := Rectangle {

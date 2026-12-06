@@ -292,6 +292,8 @@ async function main() {
                 hasDmHeading: [...document.querySelectorAll(".sidebar *")].some((node) => node.children.length === 0 && node.textContent.trim() === "Direct messages"),
                 hasFab: !!document.querySelector('[aria-label="Start something new"]'),
                 hasHeaderCompose: !!document.querySelector('.sidebar-head [aria-label="New message, room, or join"]'),
+                hasLatency: !!document.querySelector('.latency-button'),
+                hasRelayFooter: !!document.querySelector('.sidebar-foot'),
             };
         })()`);
         if (shell.tabs.join("|") !== "Messages|Mini Apps") {
@@ -300,6 +302,8 @@ async function main() {
         if (shell.hasDmHeading) throw new Error("legacy Direct messages heading is still rendered");
         if (!shell.hasFab) throw new Error("missing compose FAB");
         if (shell.hasHeaderCompose) throw new Error("legacy header compose button is still rendered");
+        if (!shell.hasLatency) throw new Error("missing relay latency indicator");
+        if (shell.hasRelayFooter) throw new Error("legacy relay footer is still rendered");
         const layout = await alice.page.evaluate(`(() => {
             const fab = document.querySelector(".sidebar-fab")?.getBoundingClientRect();
             const sidebar = document.querySelector(".sidebar")?.getBoundingClientRect();
@@ -335,6 +339,10 @@ async function main() {
 
         await alice.page.click('[aria-label="Identity and settings"]');
         await alice.page.clickText(".settings-tabs button", "Appearance");
+        const themeChoices = await alice.page.evaluate(
+            `document.querySelectorAll(".choice-chip .theme-swatch").length`,
+        );
+        if (themeChoices < 6) throw new Error("theme palette swatches are missing");
         await alice.page.clickText(".choice-chip", "Midnight");
         await alice.page.wait(
             `document.documentElement.dataset.theme === "midnight"`,

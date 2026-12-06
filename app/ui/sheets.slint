@@ -607,24 +607,37 @@ export component SettingsSheet inherits Rectangle {
                 if root.tab == "appearance" : VerticalLayout {
                 spacing: 10px;
                 FieldLabel { text: "THEME"; }
-                HorizontalLayout {
+                FlexboxLayout {
                     spacing: 6px;
+                    flex-wrap: wrap;
+                    alignment: start;
                     for item in ThemesCopy.items : Rectangle {
-                        horizontal-stretch: 1;
-                        height: 36px;
+                        width: 138px;
+                        height: 44px;
                         border-radius: Theme.radius-sm;
                         border-width: 1px;
                         border-color: root.theme == item.id ? Theme.accent : Theme.border;
                         background: root.theme == item.id ? Theme.surface-2 : Theme.bg;
-                        Text {
-                            text: item.title;
-                            color: root.theme == item.id ? Theme.text : Theme.text-2;
-                            font-size: Theme.font-sm;
-                            font-weight: root.theme == item.id ? 600 : 400;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            width: 100%;
-                            height: 100%;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 7px;
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                Rectangle { width: 7px; height: 22px; border-radius: 3px; background: item.bg; }
+                                Rectangle { width: 7px; height: 22px; border-radius: 3px; background: item.surface; }
+                                Rectangle { width: 7px; height: 22px; border-radius: 3px; background: item.accent; }
+                            }
+                            Text {
+                                text: item.title;
+                                color: root.theme == item.id ? Theme.text : Theme.text-2;
+                                font-size: Theme.font-sm;
+                                font-weight: root.theme == item.id ? 600 : 400;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
                         }
                         TouchArea {
                             clicked => { root.set-theme(item.id); }

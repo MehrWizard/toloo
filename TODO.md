@@ -4,6 +4,21 @@ The original spec-gap tracker (Feb 2026) is retired; all Relay-conformance
 gaps it tracked were implemented or consciously removed. History lives in
 git. Current remaining work, in priority order:
 
+## 0.2.1 UI polish
+
+- [x] Emoji: 470+ entries, multilingual aliases (fa/ar/es/fr/de), unit-tested
+      search normalization, emoji-font stacks, and larger native grid cells.
+- [x] Rounded-square avatars with palette-tinted backgrounds on both clients.
+- [x] Rebuilt message bubbles (softer radius, tighter meta, no hard border).
+- [x] Composer placeholder centering and multiline alignment on native/web.
+- [x] Six named themes with palette swatches in the picker.
+- [x] Faster motion (90/140/200 ms) and spring-out easing.
+- [x] Replaced the malformed settings icon and refreshed the shared icon set.
+- [x] Removed the relay footer; the inbox header now shows signal + best sync
+      RTT, colored green/yellow/red.
+- [x] Mini Apps uses a centered apps icon instead of the off-center logo mark.
+- [ ] Pixel baselines and real-device animation/IME checks remain open.
+
 ## 0.2.0 UI foundation
 
 - [x] Shared appearance tokens: three themes (Ember, Midnight, Daylight),

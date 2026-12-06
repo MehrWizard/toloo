@@ -35,6 +35,7 @@ export component AppWindow inherits Window {
     in property <bool> notifications-enabled: false;
     in property <bool> notify-sender: true;
     in property <bool> notify-preview: true;
+    in property <int> latency-ms: -1;
     in property <string> theme: "ember";
     in property <string> chat-pattern: "dots";
     in property <bool> animations: true;
@@ -261,6 +262,7 @@ export component AppWindow inherits Window {
             height: root.content-height;
             rooms: root.rooms;
             animations: root.animations;
+            latency-ms: root.latency-ms;
             identity-label: root.identity-label;
             identity-initial: root.identity-initial;
             identity-avatar-path: root.identity-avatar-path;
@@ -414,6 +416,7 @@ export component AppWindow inherits Window {
                 height: 100%;
                 rooms: root.rooms;
                 animations: root.animations;
+                latency-ms: root.latency-ms;
                 identity-label: root.identity-label;
                 identity-initial: root.identity-initial;
                 identity-avatar-path: root.identity-avatar-path;
@@ -603,7 +606,8 @@ export component AppWindow inherits Window {
                             ? Theme.surface-2 : transparent;
                         Text {
                             text: category.glyph;
-                            font-size: 20px;
+                            font-family: "Noto Color Emoji";
+                            font-size: 21px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                             width: 100%;
@@ -638,13 +642,14 @@ export component AppWindow inherits Window {
                         alignment: start;
 
                         for emoji in root.emoji-results : Rectangle {
-                            width: 38px;
-                            height: 38px;
+                            width: 42px;
+                            height: 42px;
                             border-radius: Theme.radius-sm;
                             background: emoji-touch.pressed ? Theme.surface-2 : transparent;
                             Text {
                                 text: emoji;
-                                font-size: 21px;
+                                font-family: "Noto Color Emoji";
+                                font-size: 24px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                                 width: 100%;

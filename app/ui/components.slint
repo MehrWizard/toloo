@@ -121,7 +121,7 @@ export component Avatar inherits Rectangle {
     Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: root.avatar-size / 2;
+        border-radius: root.avatar-size * 0.28;
         background: Theme.avatar-palette[root.palette];
         opacity: 0.18;
     }
@@ -165,7 +165,7 @@ export component MessageGutter inherits Rectangle {
         height: 18px;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        border-radius: 9px;
+        border-radius: 5px;
         border-width: 2px;
         border-color: root.selected ? Theme.accent : Theme.text-2;
         background: root.selected ? Theme.accent : #00000066;
@@ -298,10 +298,10 @@ export component TextField inherits Rectangle {
 
     input := TextInput {
         x: root.inset-x;
-        y: root.multiline ? 6px : (parent.height - self.height) / 2;
+        y: root.multiline ? 5px : (parent.height - self.height) / 2;
         width: parent.width - 2 * root.inset-x;
         height: root.multiline
-            ? max(root.field-height - 12px, input.preferred-height)
+            ? max(root.field-height - 10px, input.preferred-height)
             : parent.height - 8px;
         text <=> root.text;
         enabled: root.enabled;
@@ -311,7 +311,7 @@ export component TextField inherits Rectangle {
         single-line: !root.multiline;
         wrap: word-wrap;
         horizontal-alignment: root.rtl ? right : left;
-        vertical-alignment: root.multiline ? top : center;
+        vertical-alignment: center;
         selection-background-color: Theme.accent;
         selection-foreground-color: #1a0d08;
         edited => { root.edited(); }
@@ -319,14 +319,15 @@ export component TextField inherits Rectangle {
     }
     if root.text == "" : Text {
         x: root.inset-x;
-        y: root.multiline ? 6px : (parent.height - self.height) / 2;
+        y: root.multiline ? 5px : (parent.height - self.height) / 2;
         width: parent.width - 2 * root.inset-x;
+        height: root.multiline ? root.field-height - 10px : parent.height - 8px;
         text: root.placeholder;
         color: Theme.muted;
         font-size: Theme.font-ui;
         wrap: word-wrap;
         horizontal-alignment: root.rtl ? right : left;
-        vertical-alignment: root.multiline ? top : center;
+        vertical-alignment: center;
     }
 }
 

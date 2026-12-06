@@ -101,15 +101,45 @@ export const SETTINGS_SECTIONS = [
 export const THEMES = [
     {
         "id": "ember",
-        "title": "Ember"
+        "title": "Ember Orange",
+        "bg": "#0d0908",
+        "surface": "#191210",
+        "accent": "#ff5d36"
     },
     {
         "id": "midnight",
-        "title": "Midnight"
+        "title": "Midnight Blue",
+        "bg": "#080a11",
+        "surface": "#111624",
+        "accent": "#5b95ff"
     },
     {
         "id": "daylight",
-        "title": "Daylight"
+        "title": "Daylight Sand",
+        "bg": "#f6f1ec",
+        "surface": "#fffdfa",
+        "accent": "#ef5327"
+    },
+    {
+        "id": "forest",
+        "title": "Forest Green",
+        "bg": "#0a1210",
+        "surface": "#13211d",
+        "accent": "#41c986"
+    },
+    {
+        "id": "plum",
+        "title": "Plum Violet",
+        "bg": "#100a16",
+        "surface": "#1e1429",
+        "accent": "#b57aff"
+    },
+    {
+        "id": "rose",
+        "title": "Rose Red",
+        "bg": "#140a0d",
+        "surface": "#241219",
+        "accent": "#ff6f94"
     }
 ] as const;
 export const CHAT_PATTERNS = [
@@ -141,10 +171,10 @@ export const SIDEBAR_TABS = [
     }
 ] as const;
 export const MOTION = {
-    "fast": 120,
-    "base": 180,
-    "slow": 260,
-    "easing": "cubic-bezier(0.2, 0, 0, 1)"
+    "fast": 90,
+    "base": 140,
+    "slow": 200,
+    "easing": "cubic-bezier(0.16, 1, 0.3, 1)"
 } as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
 export type ThemeId = (typeof THEMES)[number]["id"];

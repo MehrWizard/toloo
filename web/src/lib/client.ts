@@ -414,6 +414,7 @@ export function createTolooClient() {
     const [syncState, setSyncState] = createSignal<SyncState>("idle");
     const [syncing, setSyncing] = createSignal(false);
     const [lastSync, setLastSync] = createSignal<number | null>(null);
+    const [relayLatency, setRelayLatency] = createSignal<number | null>(null);
     const [blocked, setBlocked] = createSignal<string[]>([]);
     const [feedback, setFeedback] = createSignal("");
 
@@ -935,17 +936,25 @@ export function createTolooClient() {
             want: { rooms: wantRooms, types, after, limit },
         });
         const results = await Promise.allSettled(
-            configured.map((relay) => connectionFor(relay).request(request)),
+            configured.map(async (relay) => {
+                const started = performance.now();
+                const value = await connectionFor(relay).request(request);
+                return { value, ms: performance.now() - started };
+            }),
         );
         const raw: string[] = [];
         const errors: string[] = [];
+        let bestLatency: number | null = null;
         for (const result of results) {
             if (result.status === "fulfilled") {
-                raw.push(...result.value);
+                raw.push(...result.value.value);
+                const ms = Math.round(result.value.ms);
+                bestLatency = bestLatency === null ? ms : Math.min(bestLatency, ms);
             } else {
                 errors.push(errorText(result.reason));
             }
         }
+        if (bestLatency !== null) setRelayLatency(bestLatency);
         if (raw.length === 0 && errors.length === configured.length) {
             throw new Error(errors[0] ?? "All relays are unreachable.");
         }
@@ -2492,6 +2501,7 @@ export function createTolooClient() {
         syncState,
         syncing,
         lastSync,
+        relayLatency,
         transfer,
         cancelTransfer,
         load,

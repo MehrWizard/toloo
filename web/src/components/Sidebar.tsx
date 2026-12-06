@@ -16,12 +16,11 @@ import {
     ExportIcon,
     InboxIcon,
     LogoutIcon,
-    LogoIcon,
     MoreIcon,
     PlusIcon,
-    RelayIcon,
-    SettingsIcon,
     ShareIcon,
+    AppsIcon,
+    SignalIcon,
     SyncIcon,
     TrashIcon,
     UserIcon,
@@ -115,6 +114,19 @@ export function Sidebar(props: {
         const count = props.client.relays().length;
         if (count === 0) return "No relays";
         return count === 1 ? "1 relay" : `${count} relays`;
+    }
+
+    function latencyLabel(): string {
+        const ms = props.client.relayLatency();
+        return ms === null ? "—ms" : `${ms}ms`;
+    }
+
+    function latencyTone(): "unknown" | "good" | "warn" | "bad" {
+        const ms = props.client.relayLatency();
+        if (ms === null) return "unknown";
+        if (ms <= 150) return "good";
+        if (ms <= 400) return "warn";
+        return "bad";
     }
 
     function isActive(row: InboxRow): boolean {
@@ -261,12 +273,22 @@ export function Sidebar(props: {
                 <span class="sidebar-spacer" />
                 <button
                     type="button"
-                    class="icon-button"
-                    aria-label="Settings"
-                    title="Settings"
+                    class="latency-button"
+                    classList={{
+                        good: latencyTone() === "good",
+                        warn: latencyTone() === "warn",
+                        bad: latencyTone() === "bad",
+                    }}
+                    aria-label={`Relay latency ${latencyLabel()}`}
+                    title={
+                        props.client.relayLatency() === null
+                            ? "Relay latency not measured yet"
+                            : `Best relay latency: ${props.client.relayLatency()} ms`
+                    }
                     onClick={props.onSettings}
                 >
-                    <SettingsIcon />
+                    <SignalIcon size={16} />
+                    <span>{latencyLabel()}</span>
                 </button>
             </header>
 
@@ -291,7 +313,7 @@ export function Sidebar(props: {
                 fallback={
                     <div class="mini-apps" role="tabpanel" aria-label="Mini Apps">
                         <div class="mini-apps-badge">
-                            <LogoIcon size={30} />
+                            <AppsIcon size={30} />
                         </div>
                         <h2>Mini Apps</h2>
                         <p>
@@ -409,20 +431,6 @@ export function Sidebar(props: {
                     <PlusIcon size={22} />
                 </button>
             </Show>
-
-            <footer class="sidebar-foot">
-                <span class="sidebar-network">{networkLabel()}</span>
-                <span class="sidebar-spacer" />
-                <button
-                    type="button"
-                    class="icon-button"
-                    aria-label="Relays"
-                    title="Relays"
-                    onClick={props.onSettings}
-                >
-                    <RelayIcon />
-                </button>
-            </footer>
 
             <Show when={menu()}>
                 {(state) => (

@@ -283,6 +283,7 @@ pub struct Snapshot {
     pub notifications_enabled: bool,
     pub notify_sender: bool,
     pub notify_preview: bool,
+    pub latency_ms: i32,
     pub theme: String,
     pub chat_pattern: String,
     pub animations: bool,
@@ -407,6 +408,7 @@ struct NetJob {
 
 struct NetRelayResult {
     relay: String,
+    latency_ms: u64,
     result: std::result::Result<Vec<Envelope>, String>,
 }
 
@@ -442,6 +444,7 @@ fn run_net_worker(jobs: Receiver<NetJob>, events: Sender<EngineEvent>) {
                 proxy: proxy.clone(),
                 timeout: Some(job.timeout),
             };
+            let started = std::time::Instant::now();
             let result = runtime.block_on(pool_exchange(
                 &relay,
                 &job.node,
@@ -450,6 +453,7 @@ fn run_net_worker(jobs: Receiver<NetJob>, events: Sender<EngineEvent>) {
             ));
             results.push(NetRelayResult {
                 relay,
+                latency_ms: started.elapsed().as_millis().min(u128::from(u32::MAX)) as u64,
                 result: result.map_err(|error| format!("{error:#}")),
             });
         }
@@ -547,6 +551,7 @@ impl Default for Snapshot {
             notifications_enabled: false,
             notify_sender: true,
             notify_preview: true,
+            latency_ms: -1,
             theme: default_theme(),
             chat_pattern: default_chat_pattern(),
             animations: true,
@@ -756,6 +761,7 @@ struct Engine {
     dm_threads: HashMap<String, DmThread>,
     active_dm: Option<String>,
     revision: u64,
+    latency_ms: i32,
     host: Option<HostHandle>,
     updates: Option<Sender<Snapshot>>,
     net_tx: Option<Sender<NetJob>>,
@@ -845,6 +851,7 @@ fn config_snapshot(
         notifications_enabled: config.notifications,
         notify_sender: config.notify_sender,
         notify_preview: config.notify_preview,
+        latency_ms: -1,
         theme: config.theme.clone(),
         chat_pattern: config.chat_pattern.clone(),
         animations: config.animations,
@@ -979,6 +986,7 @@ impl Engine {
             dm_threads: HashMap::new(),
             active_dm: None,
             revision: 0,
+            latency_ms: -1,
             host: None,
             updates: None,
             net_tx: None,
@@ -2444,7 +2452,10 @@ impl Engine {
     fn set_theme(&mut self, theme: &str) -> Result<()> {
         let theme = theme.trim();
         let theme = if theme.is_empty() { default_theme() } else { theme.to_owned() };
-        if !matches!(theme.as_str(), "ember" | "midnight" | "daylight") {
+        if !matches!(
+            theme.as_str(),
+            "ember" | "midnight" | "daylight" | "forest" | "plum" | "rose"
+        ) {
             bail!("Unknown theme: {theme}");
         }
         self.config.theme = theme;
@@ -3639,6 +3650,7 @@ impl Engine {
         let mut synced = 0usize;
         let mut reached = 0usize;
         let mut errors = Vec::new();
+        let mut best_latency: Option<u64> = None;
         for relay in self.config.relays.clone() {
             let config = PoolExchangeConfig {
                 offer: Vec::new(),
@@ -3651,6 +3663,7 @@ impl Engine {
                 proxy: proxy.clone(),
                 timeout: Some(Duration::from_secs(30)),
             };
+            let started = std::time::Instant::now();
             match self
                 .runtime
                 .block_on(pool_exchange(&relay, &node, config, TlsVerify::AcceptAny))
@@ -3658,6 +3671,8 @@ impl Engine {
                 Ok(envelopes) => {
                     reached += 1;
                     synced += envelopes.len();
+                    let ms = started.elapsed().as_millis() as u64;
+                    best_latency = Some(best_latency.map_or(ms, |best| best.min(ms)));
                     match self.ingest_envelopes(&envelopes) {
                         Ok(()) => self.advance_sync_cursor(room_id, &envelopes),
                         Err(error) => errors.push(format!("apply failed: {error}")),
@@ -3667,6 +3682,9 @@ impl Engine {
             }
         }
 
+        if let Some(ms) = best_latency {
+            self.latency_ms = ms.min(i32::MAX as u64) as i32;
+        }
         let mut committed = 0;
         if room.room_identity.is_some() {
             committed = self.commit_pending(&room)?;
@@ -3831,6 +3849,14 @@ impl Engine {
 
     fn handle_net_result(&mut self, result: NetResult) -> bool {
         let NetResult { scope, results } = result;
+        if let Some(ms) = results
+            .iter()
+            .filter(|item| item.result.is_ok())
+            .map(|item| item.latency_ms)
+            .min()
+        {
+            self.latency_ms = ms.min(i32::MAX as u64) as i32;
+        }
         let cursor_room = match &scope {
             NetScope::RoomSync { room_id, .. } | NetScope::Publish { room_id, .. } => {
                 Some(room_id.clone())
@@ -4228,6 +4254,7 @@ impl Engine {
             notifications_enabled: self.config.notifications,
             notify_sender: self.config.notify_sender,
             notify_preview: self.config.notify_preview,
+            latency_ms: self.latency_ms,
             theme: self.config.theme.clone(),
             chat_pattern: self.config.chat_pattern.clone(),
             animations: self.config.animations,

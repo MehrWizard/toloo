@@ -35,11 +35,22 @@ export global SidebarTabsCopy {
     ];
 }
 
+export struct ThemeChoiceRow {
+    id: string,
+    title: string,
+    bg: color,
+    surface: color,
+    accent: color,
+}
+
 export global ThemesCopy {
-    out property <[ChoiceRow]> items: [
-        { id: "ember", title: "Ember" },
-        { id: "midnight", title: "Midnight" },
-        { id: "daylight", title: "Daylight" },
+    out property <[ThemeChoiceRow]> items: [
+        { id: "ember", title: "Ember Orange", bg: #0d0908, surface: #191210, accent: #f05228 },
+        { id: "midnight", title: "Midnight Blue", bg: #080a11, surface: #111624, accent: #4c8dff },
+        { id: "daylight", title: "Daylight Sand", bg: #f6f1ec, surface: #fffdfa, accent: #e24a22 },
+        { id: "forest", title: "Forest Green", bg: #0a1210, surface: #13211d, accent: #37b878 },
+        { id: "plum", title: "Plum Violet", bg: #100a16, surface: #1e1429, accent: #a86bff },
+        { id: "rose", title: "Rose Red", bg: #140a0d, surface: #241219, accent: #f25c84 }
     ];
 }
 

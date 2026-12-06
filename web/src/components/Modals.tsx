@@ -530,6 +530,11 @@ export function SettingsModal(props: {
                                     classList={{ active: theme() === item.id }}
                                     onClick={() => setTheme(item.id)}
                                 >
+                                    <span class="theme-swatch" aria-hidden="true">
+                                        <span style={{ background: item.bg }} />
+                                        <span style={{ background: item.surface }} />
+                                        <span style={{ background: item.accent }} />
+                                    </span>
                                     {item.title}
                                 </button>
                             )}

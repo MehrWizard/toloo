@@ -401,12 +401,10 @@ export component ChatPane inherits Rectangle {
                             font-family: "monospace";
                         }
                         message-bubble := Rectangle {
-                            border-radius: Theme.radius;
-                            background: message.mine ? Theme.bubble-mine : Theme.surface;
-                            border-width: 1px;
-                            border-color: root.selected-eids.index-of(message.eid) >= 0
-                                ? Theme.accent
-                                : message.mine ? Theme.bubble-mine-border : Theme.border;
+                            border-radius: 16px;
+                            background: message.mine ? Theme.bubble-mine : Theme.surface-2;
+                            border-width: root.selected-eids.index-of(message.eid) >= 0 ? 1px : 0px;
+                            border-color: Theme.accent;
                             selection-hit-timer := Timer {
                                 interval: 30ms;
                                 running: root.selection-dragging
@@ -417,8 +415,11 @@ export component ChatPane inherits Rectangle {
                                 }
                             }
                             VerticalLayout {
-                                padding: 9px;
-                                spacing: 3px;
+                                padding-left: 13px;
+                                padding-right: 13px;
+                                padding-top: 10px;
+                                padding-bottom: 7px;
+                                spacing: 4px;
                                 if message.body != "" : Text {
                                     text: message.body;
                                     color: Theme.text;

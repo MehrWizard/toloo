@@ -43,14 +43,14 @@
     "themes": [
         {
             "id": "ember",
-            "title": "Ember",
+            "title": "Ember Orange",
             "common": {},
             "native": {},
             "web": {}
         },
         {
             "id": "midnight",
-            "title": "Midnight",
+            "title": "Midnight Blue",
             "common": {
                 "bg": "#080a11",
                 "bgRaised": "#0d111a",
@@ -81,7 +81,7 @@
         },
         {
             "id": "daylight",
-            "title": "Daylight",
+            "title": "Daylight Sand",
             "common": {
                 "bg": "#f6f1ec",
                 "bgRaised": "#fffdfa",
@@ -109,13 +109,107 @@
                 "accentStrong": "#cd3f19",
                 "accentInk": "#fff7f2"
             }
+        },
+        {
+            "id": "forest",
+            "title": "Forest Green",
+            "common": {
+                "bg": "#0a1210",
+                "bgRaised": "#0f1a17",
+                "surface": "#13211d",
+                "surface2": "#1a2c26",
+                "surface3": "#21382f",
+                "border": "#2a443a",
+                "borderStrong": "#3b5a4c",
+                "text": "#e8f1ec",
+                "text2": "#9db3a8",
+                "muted": "#6a8478",
+                "success": "#5cc98d",
+                "warn": "#d8a83f",
+                "danger": "#e26a6a",
+                "bubbleMine": "#173128",
+                "bubbleMineBorder": "#2b5544"
+            },
+            "native": {
+                "accent": "#37b878",
+                "accentStrong": "#24955c",
+                "accentInk": "#04140c"
+            },
+            "web": {
+                "accent": "#41c986",
+                "accentStrong": "#2aa86a",
+                "accentInk": "#04140c"
+            }
+        },
+        {
+            "id": "plum",
+            "title": "Plum Violet",
+            "common": {
+                "bg": "#100a16",
+                "bgRaised": "#170f20",
+                "surface": "#1e1429",
+                "surface2": "#291c38",
+                "surface3": "#342447",
+                "border": "#402d57",
+                "borderStrong": "#5a4076",
+                "text": "#f1eaf9",
+                "text2": "#b4a3c8",
+                "muted": "#817097",
+                "success": "#6cc99a",
+                "warn": "#dda64a",
+                "danger": "#e36f8a",
+                "bubbleMine": "#2e1b42",
+                "bubbleMineBorder": "#51326f"
+            },
+            "native": {
+                "accent": "#a86bff",
+                "accentStrong": "#8a4ce0",
+                "accentInk": "#12061f"
+            },
+            "web": {
+                "accent": "#b57aff",
+                "accentStrong": "#9557ea",
+                "accentInk": "#12061f"
+            }
+        },
+        {
+            "id": "rose",
+            "title": "Rose Red",
+            "common": {
+                "bg": "#140a0d",
+                "bgRaised": "#1c0e13",
+                "surface": "#241219",
+                "surface2": "#301821",
+                "surface3": "#3d1f2b",
+                "border": "#4b2836",
+                "borderStrong": "#6b3a4d",
+                "text": "#f9ecef",
+                "text2": "#c9a7b1",
+                "muted": "#98717d",
+                "success": "#66c394",
+                "warn": "#dba24b",
+                "danger": "#f0708f",
+                "bubbleMine": "#3a1826",
+                "bubbleMineBorder": "#66304a"
+            },
+            "native": {
+                "accent": "#f25c84",
+                "accentStrong": "#d13d67",
+                "accentInk": "#1c0710"
+            },
+            "web": {
+                "accent": "#ff6f94",
+                "accentStrong": "#e04b74",
+                "accentInk": "#1c0710"
+            }
         }
+
     ],
     "motion": {
-        "fast": 120,
-        "base": 180,
-        "slow": 260,
-        "easing": "cubic-bezier(0.2, 0, 0, 1)"
+        "fast": 90,
+        "base": 140,
+        "slow": 200,
+        "easing": "cubic-bezier(0.16, 1, 0.3, 1)"
     },
     "chatPatterns": [
         { "id": "none", "title": "Plain" },
@@ -127,7 +221,97 @@
         { "id": "messages", "title": "Messages" },
         { "id": "mini-apps", "title": "Mini Apps" }
     ],
-    "radii": {
+        "emojiAliases": {
+        "😀": "خندان لبخند sonrisa sourire lächeln ضحك",
+        "😂": "خنده خندیدن risa rire lachen ضحك",
+        "😊": "لبخند sonrisa sourire lächeln ابتسامة",
+        "😍": "عشق عاشق amor amour liebe حب",
+        "🤔": "فکر pensar réfléchir denken تفكير",
+        "😎": "باحال cool genial",
+        "😢": "گریه llanto pleurer weinen بكاء",
+        "😡": "عصبانی enojado colère wütend غضب",
+        "👍": "آفرین لایک bien pulgar thumbs up",
+        "👎": "مخالف pulgar abajo",
+        "🙏": "لطفا ممنون gracias merci danke شكرا",
+        "👏": "تشویق aplauso applaudir klatschen تصفيق",
+        "❤️": "قلب عشق corazón coeur herz قلب حب",
+        "🔥": "آتش fuego feu feuer نار",
+        "🎉": "جشن fiesta fête party حفلة",
+        "✅": "تایید correcto vérifié",
+        "❌": "نه خطا incorrect faux",
+        "⚠️": "هشدار advertencia attention warnung تحذير",
+        "☕": "قهوه café kaffee قهوة",
+        "🍕": "پیتزا pizza",
+        "🚗": "ماشین coche voiture auto سيارة",
+        "🏠": "خانه casa maison haus منزل",
+        "💻": "لپ تاپ computadora ordinateur",
+        "📱": "موبایل موبایل celular téléphone handy هاتف",
+        "🔒": "قفل candado verrou schloss قفل",
+        "🔑": "کلید llave clé schlüssel مفتاح",
+        "⭐": "ستاره estrella étoile stern نجمة",
+        "🌙": "ماه luna lune mond قمر",
+        "☀️": "خورشید sol soleil sonne شمس",
+        "🌹": "گل rosa rose",
+        "🐶": "سگ perro chien hund كلب",
+        "🐱": "گربه gato chat katze قطة",
+        "🍎": "سیب manzana pomme apfel تفاحة",
+        "💧": "آب agua eau wasser ماء",
+        "🎵": "موسیقی música musique musik موسيقى",
+        "📞": "تلفن teléfono téléphone telefon هاتف",
+        "🎁": "هدیه regalo cadeau geschenk هدية",
+        "🚀": "موشک cohete fusée rakete صاروخ",
+        "🌍": "زمین tierra terre erde الأرض",
+        "💔": "قلب شکسته corazón roto coeur brisé",
+        "😭": "گریه شدید llanto pleurer weinen",
+        "🤝": "دست دادن acuerdo poignée de main",
+        "💪": "قدرت fuerza force kraft قوة",
+        "👋": "سلام hola bonjour hallo مرحبا",
+        "🥳": "مهمانی fiesta fête party حفلة",
+        "😴": "خواب dormir schlafen نوم",
+        "🍔": "برگر hamburguesa burger",
+        "🍰": "کیک pastel gâteau kuchen كعكة",
+        "🌈": "رنگین کمان arcoíris arc-en-ciel",
+        "🕋": "کعبه kaaba",
+        "🇮🇷": "ایران iran",
+        "😅": "خنده عرق risa nerviosa",
+        "😉": "چشمک guiño clin d'œil",
+        "😘": "بوس beso bis kuss قبلة",
+        "🥰": "عاشق enamorado amoureux",
+        "😷": "ماسک mascarilla masque maske قناع",
+        "🤖": "ربات robot روبوت",
+        "👻": "روح fantasma fantôme geist شبح",
+        "💀": "جمجمه calavera crâne schädel جمجمة",
+        "🙈": "میمون خجالتی mono",
+        "🌞": "خورشید sol soleil",
+        "🍩": "دونات donut",
+        "🍫": "شکلات chocolate schokolade شوكولاتة",
+        "🍺": "آبجو cerveza bière bier بيرة",
+        "⚽": "فوتبال fútbol football fußball كرة",
+        "🎮": "بازی juego jeu spiel لعبة",
+        "🎸": "گیتار guitarra guitare gitarre",
+        "✈️": "هواپیما avión avion flugzeug طائرة",
+        "🏖️": "ساحل playa plage strand شاطئ",
+        "📚": "کتاب libro livre buch كتاب",
+        "💡": "ایده idea lumières glühbirne فكرة",
+        "🔨": "چکش martillo marteau hammer مطرقة",
+        "🔬": "میکروسکوپ microscopio mikroskop",
+        "💊": "دارو medicina médicament medizin دواء",
+        "🎨": "هنر arte kunst فن",
+        "🎬": "فیلم película film",
+        "🎤": "میکروفون micrófono microfon",
+        "🧡": "قلب نارنجی corazón naranja",
+        "💙": "قلب آبی corazón azul",
+        "💚": "قلب سبز corazón verde",
+        "💜": "قلب بنفش corazón morado",
+        "🇺🇸": "آمریکا estados unidos",
+        "🇬🇧": "انگلیس reino unido",
+        "🇩🇪": "آلمان alemania allemagne",
+        "🇫🇷": "فرانسه francia france",
+        "🇯🇵": "ژاپن japón japon",
+        "🇨🇳": "چین china chine",
+        "🇮🇳": "هند india inde"
+    },
+"radii": {
         "radius": 12,
         "radiusSmall": 7
     },
@@ -250,7 +434,19 @@
                 ["🖐️", "hand with fingers splayed", "hand"],
                 ["🫶", "heart hands", "love"],
                 ["🫂", "people hugging", "hug"],
-                ["👀", "eyes", "look"]
+                ["👀", "eyes", "look"],
+                ["🥲", "smiling face with tear", "smile sad relief ashk"],
+                ["🥹", "face holding back tears", "cry happy grateful"],
+                ["🫠", "melting face", "hot embarrassed sarcasm"],
+                ["🫡", "saluting face", "salute respect yes"],
+                ["🫣", "face with peeking eye", "peek shy scared"],
+                ["🫤", "face with diagonal mouth", "meh unsure"],
+                ["🥱", "yawning face", "tired bored sleep"],
+                ["🤥", "lying face", "lie pinocchio"],
+                ["🥸", "disguised face", "incognito disguise"],
+                ["🤓", "nerd face", "nerd glasses smart"],
+                ["🧐", "face with monocle", "inspect curious"],
+                ["🥴", "woozy face", "drunk dizzy"]
             ]
         },
         {
@@ -297,7 +493,26 @@
                 ["🌼", "blossom", "flower"],
                 ["🌻", "sunflower", "flower"],
                 ["🌙", "crescent moon", "moon night"],
-                ["☀️", "sun", "sunny"]
+                ["☀️", "sun", "sunny"],
+                ["🦦", "otter", "animal river"],
+                ["🦥", "sloth", "animal slow"],
+                ["🦩", "flamingo", "bird pink"],
+                ["🦚", "peacock", "bird colorful"],
+                ["🦜", "parrot", "bird talk"],
+                ["🦔", "hedgehog", "animal spiky"],
+                ["🐺", "wolf", "animal howl"],
+                ["🦌", "deer", "animal forest"],
+                ["🦓", "zebra", "animal stripes"],
+                ["🦒", "giraffe", "animal tall"],
+                ["🐘", "elephant", "animal big"],
+                ["🦬", "bison", "animal buffalo"],
+                ["🦘", "kangaroo", "animal jump"],
+                ["🦮", "guide dog", "dog service"],
+                ["🌹", "rose", "flower love"],
+                ["💧", "droplet", "water drop rain"],
+                ["🌈", "rainbow", "rain color pride"],
+                ["🙈", "see-no-evil monkey", "monkey shy"],
+                ["🌞", "sun with face", "sun sunny"]
             ]
         },
         {
@@ -351,7 +566,23 @@
                 ["☕", "hot beverage", "coffee tea"],
                 ["🍵", "teacup without handle", "tea"],
                 ["🍺", "beer mug", "beer"],
-                ["🍷", "wine glass", "wine"]
+                ["🍷", "wine glass", "wine"],
+                ["🥐", "croissant", "bread french breakfast"],
+                ["🥖", "baguette bread", "bread french"],
+                ["🥨", "pretzel", "bread snack"],
+                ["🥞", "pancakes", "breakfast sweet"],
+                ["🧇", "waffle", "breakfast sweet"],
+                ["🥓", "bacon", "meat breakfast"],
+                ["🥩", "cut of meat", "steak meat"],
+                ["🥪", "sandwich", "lunch bread"],
+                ["🥙", "stuffed flatbread", "kebab wrap"],
+                ["🥗", "green salad", "salad healthy"],
+                ["🫕", "fondue", "cheese pot"],
+                ["🍲", "pot of food", "stew soup"],
+                ["🍡", "dango", "dessert skewer"],
+                ["🧁", "cupcake", "cake sweet"],
+                ["🧋", "bubble tea", "tea boba"],
+                ["🍹", "tropical drink", "cocktail juice"]
             ]
         },
         {
@@ -383,7 +614,21 @@
                 ["🎊", "confetti ball", "party"],
                 ["🎈", "balloon", "party"],
                 ["🎵", "musical note", "music"],
-                ["🎶", "musical notes", "music"]
+                ["🎶", "musical notes", "music"],
+                ["🏹", "bow and arrow", "archery sport"],
+                ["🎣", "fishing pole", "fish sport"],
+                ["🤿", "diving mask", "snorkel dive"],
+                ["🛹", "skateboard", "skate sport"],
+                ["🛷", "sled", "snow winter"],
+                ["🎿", "skis", "snow sport"],
+                ["🏂", "snowboarder", "snow sport"],
+                ["🏋️", "person lifting weights", "gym strong"],
+                ["🤸", "person cartwheeling", "gymnastics"],
+                ["🤺", "person fencing", "sword sport"],
+                ["🧘", "person in lotus position", "yoga calm"],
+                ["🎪", "circus tent", "show"],
+                ["🎭", "performing arts", "theater masks"],
+                ["🎟️", "admission tickets", "ticket event"]
             ]
         },
         {
@@ -432,7 +677,24 @@
                 ["🌄", "sunrise over mountains", "sun"],
                 ["🌇", "cityscape at dusk", "city"],
                 ["🌃", "night with stars", "night"],
-                ["🌌", "milky way", "space"]
+                ["🌌", "milky way", "space"],
+                ["🚙", "sport utility vehicle", "car jeep"],
+                ["🚖", "oncoming taxi", "taxi car"],
+                ["🚍", "oncoming bus", "bus transport"],
+                ["🚦", "vertical traffic light", "traffic signal"],
+                ["🗺️", "world map", "map travel"],
+                ["🧭", "compass", "direction travel"],
+                ["🏕️", "camping", "tent camp"],
+                ["🏜️", "desert", "sand travel"],
+                ["🏞️", "national park", "nature travel"],
+                ["🌆", "cityscape at dusk", "city sunset"],
+                ["🌋", "volcano", "eruption mountain"],
+                ["🕌", "mosque", "islam building"],
+                ["🕋", "kaaba", "mecca islam"],
+                ["🏰", "castle", "fortress history"],
+                ["🎡", "ferris wheel", "amusement park"],
+                ["⛲", "fountain", "water park"],
+                ["🌍", "globe showing Europe-Africa", "earth world globe"]
             ]
         },
         {
@@ -483,7 +745,27 @@
                 ["💊", "pill", "medicine"],
                 ["💉", "syringe", "medicine"],
                 ["🛒", "shopping cart", "shop"],
-                ["🎁", "wrapped gift", "gift"]
+                ["🎁", "wrapped gift", "gift"],
+                ["🖲️", "computer mouse", "trackball"],
+                ["🕹️", "joystick", "game controller"],
+                ["🎙️", "studio microphone", "podcast record"],
+                ["🎚️", "level slider", "audio mixer"],
+                ["📼", "videocassette", "vhs tape"],
+                ["💿", "optical disk", "cd"],
+                ["📟", "pager", "beeper"],
+                ["🔍", "magnifying glass tilted left", "search zoom"],
+                ["🕯️", "candle", "light wax"],
+                ["🧯", "fire extinguisher", "safety fire"],
+                ["🧰", "toolbox", "tools repair"],
+                ["🪛", "screwdriver", "tool"],
+                ["🔧", "wrench", "tool repair"],
+                ["🔩", "nut and bolt", "hardware"],
+                ["🩺", "stethoscope", "doctor health"],
+                ["🩹", "adhesive bandage", "bandaid"],
+                ["🚪", "door", "entrance exit"],
+                ["🪑", "chair", "furniture seat"],
+                ["🛏️", "bed", "sleep furniture"],
+                ["🧺", "basket", "laundry picnic"]
             ]
         },
         {
@@ -520,7 +802,27 @@
                 ["➗", "divide", "math"],
                 ["♻️", "recycling symbol", "recycle"],
                 ["⭐", "star", "favorite"],
-                ["🌟", "glowing star", "favorite"]
+                ["🌟", "glowing star", "favorite"],
+                ["🆕", "new button", "new"],
+                ["🆗", "OK button", "ok yes"],
+                ["🆒", "cool button", "cool"],
+                ["🆓", "free button", "free"],
+                ["🆘", "SOS button", "help emergency"],
+                ["🔴", "red circle", "red dot"],
+                ["🟠", "orange circle", "orange dot"],
+                ["🟡", "yellow circle", "yellow dot"],
+                ["🟢", "green circle", "green dot"],
+                ["🔵", "blue circle", "blue dot"],
+                ["🟣", "purple circle", "purple dot"],
+                ["🟥", "red square", "red"],
+                ["🟩", "green square", "green"],
+                ["🟦", "blue square", "blue"],
+                ["📶", "antenna bars", "signal network"],
+                ["🔱", "trident emblem", "poseidon"],
+                ["➡️", "right arrow", "direction"],
+                ["⬅️", "left arrow", "direction"],
+                ["⬆️", "up arrow", "direction"],
+                ["⬇️", "down arrow", "direction"]
             ]
         },
         {
@@ -541,7 +843,25 @@
                 ["🇯🇵", "flag japan", "japan"],
                 ["🇨🇳", "flag china", "china"],
                 ["🇮🇳", "flag india", "india"],
-                ["🇮🇷", "flag iran", "iran"]
+                ["🇮🇷", "flag iran", "iran"],
+                ["🇪🇺", "flag european union", "europe eu"],
+                ["🇨🇦", "flag canada", "canada"],
+                ["🇦🇺", "flag australia", "australia"],
+                ["🇧🇷", "flag brazil", "brazil"],
+                ["🇲🇽", "flag mexico", "mexico"],
+                ["🇪🇸", "flag spain", "spain españa"],
+                ["🇮🇹", "flag italy", "italy italia"],
+                ["🇳🇱", "flag netherlands", "netherlands holland"],
+                ["🇸🇪", "flag sweden", "sweden"],
+                ["🇨🇭", "flag switzerland", "switzerland"],
+                ["🇹🇷", "flag turkey", "turkey türkiye"],
+                ["🇸🇦", "flag saudi arabia", "saudi arabia"],
+                ["🇰🇷", "flag south korea", "korea"],
+                ["🇵🇸", "flag palestine", "palestine"],
+                ["🇺🇦", "flag ukraine", "ukraine"],
+                ["🇵🇹", "flag portugal", "portugal"],
+                ["🇵🇱", "flag poland", "poland"],
+                ["🇬🇷", "flag greece", "greece"]
             ]
         }
     ],
@@ -636,6 +956,8 @@
         "sync",
         "trash",
         "user",
-        "users"
+        "users",
+        "signal",
+        "apps"
     ]
 }

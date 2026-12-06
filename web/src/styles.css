@@ -326,7 +326,7 @@ textarea:focus {
     display: grid;
     place-items: center;
     flex: 0 0 auto;
-    border-radius: 50%;
+    border-radius: 28%;
     background: color-mix(
         in srgb,
         var(--avatar-color, var(--line)) 18%,
@@ -671,6 +671,43 @@ textarea:focus {
     font-size: var(--font-xs);
 }
 
+.latency-button {
+    min-width: 57px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    transition: border-color var(--motion-fast) var(--ease-standard),
+        background var(--motion-fast) var(--ease-standard);
+}
+
+.latency-button:hover {
+    background: var(--panel-2);
+}
+
+.latency-button.good {
+    border-color: color-mix(in srgb, var(--success) 42%, transparent);
+    color: var(--success);
+}
+
+.latency-button.warn {
+    border-color: color-mix(in srgb, var(--warn) 46%, transparent);
+    color: var(--warn);
+}
+
+.latency-button.bad {
+    border-color: color-mix(in srgb, var(--danger) 46%, transparent);
+    color: var(--danger);
+}
+
 .sidebar-tabs {
     flex: 0 0 auto;
     height: 44px;
@@ -740,7 +777,7 @@ textarea:focus {
 .sidebar-fab {
     position: absolute;
     right: 14px;
-    bottom: calc(56px + env(safe-area-inset-bottom));
+    bottom: calc(16px + env(safe-area-inset-bottom));
     z-index: 4;
     width: 52px;
     height: 52px;
@@ -1193,19 +1230,21 @@ textarea:focus {
     max-width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 9px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
+    gap: 4px;
+    padding: 10px 13px 8px;
+    border: 0;
+    border-radius: 18px 18px 18px 6px;
+    background: var(--panel-2);
     color: var(--text);
     font-size: var(--font-ui);
     line-height: 1.5;
     overflow-wrap: anywhere;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 4%, transparent);
 }
 
 .message.mine .bubble {
-    border-color: var(--bubble-mine-border);
+    border: 0;
+    border-radius: 18px 18px 6px 18px;
     background: var(--bubble-mine);
 }
 
@@ -1217,7 +1256,9 @@ textarea:focus {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 6px;
+    gap: 7px;
+    min-height: 16px;
+    opacity: 0.78;
 }
 
 .bubble-edited {
@@ -1377,7 +1418,7 @@ textarea:focus {
     border: 1px solid var(--line);
     border-radius: 24px;
     background: var(--panel);
-    transition: border-color 120ms ease;
+    transition: border-color var(--motion-fast) var(--ease-standard);
 }
 
 .composer-bar:focus-within {
@@ -1394,7 +1435,7 @@ textarea:focus {
     height: 40px;
     min-height: 40px;
     max-height: 132px;
-    padding: 9px 6px;
+    padding: 9px 8px;
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -1407,6 +1448,10 @@ textarea:focus {
 .composer textarea:focus {
     border: 0;
     box-shadow: none;
+}
+
+.composer textarea::placeholder {
+    color: var(--muted);
 }
 
 .composer-emoji {
@@ -1425,7 +1470,7 @@ textarea:focus {
     border-radius: 50%;
     background: var(--accent);
     color: var(--accent-ink);
-    transition: background 120ms ease;
+    transition: background var(--motion-fast) var(--ease-standard);
 }
 
 .send-button:hover:not(:disabled) {
@@ -1510,6 +1555,8 @@ textarea:focus {
 
 .dropdown-reaction {
     width: 38px;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+    font-variant-emoji: emoji;
     height: 38px;
     display: grid;
     place-items: center;
@@ -1547,6 +1594,8 @@ textarea:focus {
 
 .reaction-choice {
     width: 36px;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+    font-variant-emoji: emoji;
     height: 36px;
     display: grid;
     place-items: center;
@@ -1608,6 +1657,8 @@ textarea:focus {
 
 .emoji-categories button {
     flex: 1;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+    font-variant-emoji: emoji;
     height: 32px;
     display: grid;
     place-items: center;
@@ -1637,6 +1688,8 @@ textarea:focus {
 
 .emoji-key {
     height: 40px;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+    font-variant-emoji: emoji;
     display: grid;
     place-items: center;
     border: 0;
@@ -1778,7 +1831,10 @@ textarea:focus {
 
 .choice-chip {
     min-height: 36px;
-    padding: 0 14px;
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: transparent;
@@ -1799,6 +1855,19 @@ textarea:focus {
     background: var(--panel-2);
     color: var(--text);
     font-weight: 600;
+}
+
+.theme-swatch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.theme-swatch span {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 22%);
 }
 
 /* ── Responsive ───────────────────────────────────────────────────────── */
@@ -1890,18 +1959,18 @@ textarea:focus {
 @keyframes tol-rise-in {
     from {
         opacity: 0;
-        transform: translateY(8px);
+        transform: translateY(5px) scale(0.995);
     }
     to {
         opacity: 1;
-        transform: translateY(0);
+        transform: translateY(0) scale(1);
     }
 }
 
 @keyframes tol-sheet-in {
     from {
         opacity: 0;
-        transform: translateY(16px) scale(0.98);
+        transform: translateY(10px) scale(0.99);
     }
     to {
         opacity: 1;

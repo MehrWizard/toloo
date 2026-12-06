@@ -117,8 +117,20 @@ function choiceItems(name) {
     const end = source.indexOf("\n}", start);
     const block = source.slice(start, end);
     return [
-        ...block.matchAll(/\{ id: "([^"]+)", title: "([^"]*)" \}/g),
-    ].map((match) => ({ id: match[1], title: match[2] }));
+        ...block.matchAll(
+            /\{ id: "([^"]+)", title: "([^"]*)"(?:, bg: (#[0-9a-f]{6}), surface: (#[0-9a-f]{6}), accent: (#[0-9a-f]{6}))? \}/gi,
+        ),
+    ].map((match) =>
+        match[3]
+            ? {
+                  id: match[1],
+                  title: match[2],
+                  bg: match[3],
+                  surface: match[4],
+                  accent: match[5],
+              }
+            : { id: match[1], title: match[2] },
+    );
 }
 
 test("emoji datasets are generated from the contract", () => {
@@ -126,7 +138,9 @@ test("emoji datasets are generated from the contract", () => {
         category.emojis.map(([emoji, name, keywords = ""]) => ({
             emoji,
             name,
-            keywords,
+            keywords: [keywords, contract.emojiAliases?.[emoji] ?? ""]
+                .filter(Boolean)
+                .join(" "),
         })),
     );
     assert.ok(expected.length > 0);
@@ -174,6 +188,28 @@ test("emoji datasets are generated from the contract", () => {
         ...read("web/src/generated/emoji.ts").matchAll(/\n        id: "([^"]+)",/g),
     ].map((match) => match[1]);
     assert.deepEqual(webIds, expectedIds);
+});
+
+test("emoji keywords include multilingual aliases", () => {
+    const emojis = new Set(
+        contract.emojiCategories.flatMap((category) =>
+            category.emojis.map(([emoji]) => emoji),
+        ),
+    );
+    for (const emoji of Object.keys(contract.emojiAliases ?? {})) {
+        assert.ok(emojis.has(emoji), `alias for unknown emoji ${emoji}`);
+    }
+    const rust = read("app/src/emoji_data.rs");
+    for (const needle of ["خنده", "corazón", "schokolade"]) {
+        assert.ok(rust.includes(needle), `missing multilingual keyword ${needle}`);
+    }
+    assert.ok(
+        contract.emojiCategories.reduce(
+            (total, category) => total + category.emojis.length,
+            0,
+        ) >= 450,
+        "emoji dataset regressed below 450 entries",
+    );
 });
 
 test("theme tokens stay in parity; only accents differ", () => {
@@ -263,24 +299,34 @@ test("appearance, patterns, sidebar tabs, and motion stay in parity", () => {
         contract.sidebarTabs,
     );
     assert.deepEqual(generatedTsArray("CHAT_PATTERNS"), contract.chatPatterns);
+    const generatedThemes = generatedTsArray("THEMES");
     assert.deepEqual(
-        generatedTsArray("THEMES"),
+        generatedThemes.map((theme) => ({ id: theme.id, title: theme.title })),
         contract.themes.map((theme) => ({
             id: theme.id,
             title: theme.title,
         })),
     );
+    for (const theme of generatedThemes) {
+        assert.match(theme.bg, /^#[0-9a-f]{6}$/i);
+        assert.match(theme.surface, /^#[0-9a-f]{6}$/i);
+        assert.match(theme.accent, /^#[0-9a-f]{6}$/i);
+    }
     assert.deepEqual(generatedTsArray("MOTION"), contract.motion);
 
     assert.deepEqual(choiceItems("SidebarTabsCopy"), contract.sidebarTabs);
     assert.deepEqual(choiceItems("ChatPatternsCopy"), contract.chatPatterns);
+    const nativeThemes = choiceItems("ThemesCopy");
     assert.deepEqual(
-        choiceItems("ThemesCopy"),
+        nativeThemes.map((theme) => ({ id: theme.id, title: theme.title })),
         contract.themes.map((theme) => ({
             id: theme.id,
             title: theme.title,
         })),
     );
+    for (const theme of nativeThemes) {
+        assert.match(theme.accent, /^#[0-9a-f]{6}$/i);
+    }
 
     const nativeTheme = read("app/ui/theme.slint");
     for (const theme of contract.themes) {

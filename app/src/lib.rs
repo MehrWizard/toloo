@@ -532,6 +532,7 @@ fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapsho
     ui.set_notifications_enabled(snapshot.notifications_enabled);
     ui.set_notify_sender(snapshot.notify_sender);
     ui.set_notify_preview(snapshot.notify_preview);
+    ui.set_latency_ms(snapshot.latency_ms);
     ui.set_theme(snapshot.theme.into());
     ui.set_chat_pattern(snapshot.chat_pattern.into());
     ui.set_animations(snapshot.animations);
