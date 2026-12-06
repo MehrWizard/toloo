@@ -21,38 +21,76 @@ export const AVATAR_PALETTE = [
     "#fb923c",
     "#c084fc"
 ] as const;
-export const SETTINGS_SECTIONS = [
+export const SETTINGS_TABS = [
     {
         "id": "identity",
         "title": "Identity"
     },
     {
-        "id": "encryptedIdentity",
-        "title": "Encrypted identity"
-    },
-    {
-        "id": "relays",
-        "title": "Relays"
-    },
-    {
-        "id": "host",
-        "title": "Local relay host"
+        "id": "appearance",
+        "title": "Appearance"
     },
     {
         "id": "notifications",
         "title": "Notifications"
     },
     {
+        "id": "security",
+        "title": "Security"
+    },
+    {
+        "id": "relays",
+        "title": "Relays"
+    }
+] as const;
+export const SETTINGS_SECTIONS = [
+    {
+        "id": "identity",
+        "title": "Identity",
+        "tab": "identity"
+    },
+    {
+        "id": "encryptedIdentity",
+        "title": "Encrypted identity",
+        "tab": "security"
+    },
+    {
+        "id": "relays",
+        "title": "Relays",
+        "tab": "relays"
+    },
+    {
+        "id": "socks5",
+        "title": "SOCKS5 proxy",
+        "tab": "relays",
+        "platforms": [
+            "native"
+        ]
+    },
+    {
+        "id": "host",
+        "title": "Local relay host",
+        "tab": "relays"
+    },
+    {
+        "id": "notifications",
+        "title": "Notifications",
+        "tab": "notifications"
+    },
+    {
         "id": "layout",
-        "title": "Layout"
+        "title": "Layout",
+        "tab": "appearance"
     },
     {
         "id": "blocked",
-        "title": "Blocked nodes"
+        "title": "Blocked nodes",
+        "tab": "security"
     },
     {
         "id": "device",
-        "title": "This device"
+        "title": "This device",
+        "tab": "security"
     }
 ] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];

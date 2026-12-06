@@ -458,38 +458,59 @@
             ]
         }
     ],
+    "settingsTabs": [
+        { "id": "identity", "title": "Identity" },
+        { "id": "appearance", "title": "Appearance" },
+        { "id": "notifications", "title": "Notifications" },
+        { "id": "security", "title": "Security" },
+        { "id": "relays", "title": "Relays" }
+    ],
     "settings": [
         {
             "id": "identity",
-            "title": "Identity"
+            "title": "Identity",
+            "tab": "identity"
         },
         {
             "id": "encryptedIdentity",
-            "title": "Encrypted identity"
+            "title": "Encrypted identity",
+            "tab": "security"
         },
         {
             "id": "relays",
-            "title": "Relays"
+            "title": "Relays",
+            "tab": "relays"
+        },
+        {
+            "id": "socks5",
+            "title": "SOCKS5 proxy",
+            "tab": "relays",
+            "platforms": ["native"]
         },
         {
             "id": "host",
-            "title": "Local relay host"
+            "title": "Local relay host",
+            "tab": "relays"
         },
         {
             "id": "notifications",
-            "title": "Notifications"
+            "title": "Notifications",
+            "tab": "notifications"
         },
         {
             "id": "layout",
-            "title": "Layout"
+            "title": "Layout",
+            "tab": "appearance"
         },
         {
             "id": "blocked",
-            "title": "Blocked nodes"
+            "title": "Blocked nodes",
+            "tab": "security"
         },
         {
             "id": "device",
-            "title": "This device"
+            "title": "This device",
+            "tab": "security"
         }
     ],
     "icons": [

@@ -55,6 +55,7 @@ async function setupClient(page, relayUrl) {
     await page.clickText(".lock-screen button", "Encrypt and continue");
     await page.wait(`!document.querySelector(".lock-screen")`, "vault ready");
 
+    await page.clickText(".settings-tabs button", "Relays");
     await page.setValue(".inline-form input", relayUrl);
     await page.wait(
         `!([...document.querySelectorAll(".inline-form button")].find((node) => node.textContent.includes("Add")))?.disabled`,

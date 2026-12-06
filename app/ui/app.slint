@@ -81,6 +81,7 @@ export component AppWindow inherits Window {
     in-out property <string> import-input: "";
     in-out property <string> message-input: "";
     in-out property <bool> emoji-open: false;
+    in-out property <string> settings-tab: "identity";
     private property <string> room-sheet-mode: "create";
     in-out property <int> focus-request: 0;
     in-out property <string> passphrase: "";
@@ -283,8 +284,14 @@ export component AppWindow inherits Window {
             }
             import-room => { root.open-sheet(2); }
             new-dm => { root.open-sheet(7); }
-            open-settings => { root.open-sheet(3); }
-            open-relays => { root.open-sheet(3); }
+            open-settings => {
+                root.settings-tab = "identity";
+                root.open-sheet(3);
+            }
+            open-relays => {
+                root.settings-tab = "relays";
+                root.open-sheet(3);
+            }
         }
 
         if root.phone : ChatPane {
@@ -327,7 +334,10 @@ export component AppWindow inherits Window {
                 root.export-messages(root.active-room-id);
                 root.open-sheet(4);
             }
-            open-settings => { root.open-sheet(3); }
+            open-settings => {
+                root.settings-tab = "identity";
+                root.open-sheet(3);
+            }
             send-message(body) => { root.send-message(body); }
             attach-file => { root.attach-file(); }
             download-attachment(hash, name) => { root.download-attachment(hash, name); }
@@ -419,8 +429,14 @@ export component AppWindow inherits Window {
                 }
                 import-room => { root.open-sheet(2); }
                 new-dm => { root.open-sheet(7); }
-                open-settings => { root.open-sheet(3); }
-                open-relays => { root.open-sheet(3); }
+                open-settings => {
+                    root.settings-tab = "identity";
+                    root.open-sheet(3);
+                }
+                open-relays => {
+                    root.settings-tab = "relays";
+                    root.open-sheet(3);
+                }
             }
             Rectangle { width: 1px; height: 100%; background: Theme.border; }
             ChatPane {
@@ -457,7 +473,10 @@ export component AppWindow inherits Window {
                     root.export-messages(root.active-room-id);
                     root.open-sheet(4);
                 }
-                open-settings => { root.open-sheet(3); }
+                open-settings => {
+                root.settings-tab = "identity";
+                root.open-sheet(3);
+            }
                 send-message(body) => { root.send-message(body); }
                 attach-file => { root.attach-file(); }
                 download-attachment(hash, name) => { root.download-attachment(hash, name); }
@@ -660,6 +679,7 @@ export component AppWindow inherits Window {
                 }
 
                 if root.sheet == 3 : SettingsSheet {
+                    tab <=> root.settings-tab;
                     has-identity: root.has-identity;
                     identity-label: root.identity-label;
                     identity-initial: root.identity-initial;

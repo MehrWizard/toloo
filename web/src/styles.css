@@ -1587,6 +1587,30 @@ textarea:focus {
     scrollbar-color: var(--line-strong) transparent;
 }
 
+.settings-tabs {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.settings-tabs button {
+    flex: 0 0 auto;
+    height: 34px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-soft);
+    font-size: var(--font-sm);
+}
+
+.settings-tabs button:hover,
+.settings-tabs button.active {
+    background: var(--panel-2);
+    color: var(--text);
+}
+
 .settings-grid {
     display: grid;
     gap: 10px;
@@ -1595,6 +1619,10 @@ textarea:focus {
 .settings-section {
     display: grid;
     gap: 10px;
+}
+
+.settings-section:not(.active) {
+    display: none;
 }
 
 .settings-section h3 {

@@ -10,7 +10,7 @@ import { defaultEndpointScheme } from "../lib/transport";
 import { decryptIdentity, encryptIdentity } from "../lib/identity";
 import { copyText, downloadText, shortKey } from "../lib/ui";
 import * as protocol from "../lib/wasm";
-import { SETTINGS_SECTIONS } from "../generated/design";
+import { SETTINGS_SECTIONS, SETTINGS_TABS } from "../generated/design";
 import { CopyIcon, TrashIcon } from "./Icons";
 import { Avatar } from "./Avatar";
 import { Modal } from "./Modal";
@@ -35,6 +35,7 @@ export function SettingsModal(props: {
     const [encPriv, setEncPriv] = createSignal("");
     const [identityJson, setIdentityJson] = createSignal("");
     const [encryptedBlob, setEncryptedBlob] = createSignal("");
+    const [tab, setTab] = createSignal(SETTINGS_TABS[0].id);
 
     function sectionTitle(id: string): string {
         return (
@@ -130,8 +131,26 @@ export function SettingsModal(props: {
             onClose={props.onClose}
             wide
         >
+            <div class="settings-tabs" role="tablist" aria-label="Settings categories">
+                <For each={SETTINGS_TABS}>
+                    {(item) => (
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={tab() === item.id}
+                            classList={{ active: tab() === item.id }}
+                            onClick={() => setTab(item.id)}
+                        >
+                            {item.title}
+                        </button>
+                    )}
+                </For>
+            </div>
             <div class="settings-grid">
-                <section class="settings-section">
+                <section
+                    class="settings-section"
+                    classList={{ active: tab() === "identity" }}
+                >
                     <h3>{sectionTitle("identity")}</h3>
                     <div class="identity-summary">
                         <Avatar
@@ -244,7 +263,10 @@ export function SettingsModal(props: {
                     </Show>
                 </section>
 
-                <section class="settings-section">
+                <section
+                    class="settings-section"
+                    classList={{ active: tab() === "security" }}
+                >
                     <h3>{sectionTitle("encryptedIdentity")}</h3>
                     <p class="help">
                         Wrap both private keys with AES-256-GCM using a
@@ -302,7 +324,10 @@ export function SettingsModal(props: {
                     </button>
                 </section>
 
-                <section class="settings-section">
+                <section
+                    class="settings-section"
+                    classList={{ active: tab() === "relays" }}
+                >
                     <h3>{sectionTitle("relays")}</h3>
                     <p class="relay-network">
                         {props.client.relays().length === 0
@@ -351,7 +376,10 @@ export function SettingsModal(props: {
                     </form>
                 </section>
 
-                <section class="settings-section">
+                <section
+                    class="settings-section"
+                    classList={{ active: tab() === "relays" }}
+                >
                     <h3>{sectionTitle("host")}</h3>
                     <p class="help">
                         Relay hosting is available in the desktop and Android
@@ -359,7 +387,10 @@ export function SettingsModal(props: {
                     </p>
                 </section>
 
-                <section class="settings-section">
+                <section
+                    class="settings-section"
+                    classList={{ active: tab() === "notifications" }}
+                >
                     <h3>{sectionTitle("notifications")}</h3>
                     <button
                         type="button"
@@ -372,7 +403,10 @@ export function SettingsModal(props: {
                     </button>
                 </section>
 
-                <section class="settings-section">
+                <section
+                    class="settings-section"
+                    classList={{ active: tab() === "appearance" }}
+                >
                     <h3>{sectionTitle("layout")}</h3>
                     <button
                         type="button"
@@ -385,7 +419,10 @@ export function SettingsModal(props: {
                     </button>
                 </section>
 
-                <section class="settings-section">
+                <section
+                    class="settings-section"
+                    classList={{ active: tab() === "security" }}
+                >
                     <h3>{sectionTitle("blocked")}</h3>
                     <Show
                         when={props.client.blocked().length > 0}
@@ -412,7 +449,10 @@ export function SettingsModal(props: {
                     </Show>
                 </section>
 
-                <section class="settings-section danger-zone">
+                <section
+                    class="settings-section danger-zone"
+                    classList={{ active: tab() === "security" }}
+                >
                     <h3>{sectionTitle("device")}</h3>
                     <p class="help">
                         {identity()

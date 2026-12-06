@@ -4,9 +4,25 @@ export global SettingsCopy {
     out property <string> identity: "Identity";
     out property <string> encryptedIdentity: "Encrypted identity";
     out property <string> relays: "Relays";
+    out property <string> socks5: "SOCKS5 proxy";
     out property <string> host: "Local relay host";
     out property <string> notifications: "Notifications";
     out property <string> layout: "Layout";
     out property <string> blocked: "Blocked nodes";
     out property <string> device: "This device";
+}
+
+export struct SettingsTabRow {
+    id: string,
+    title: string,
+}
+
+export global SettingsTabsCopy {
+    out property <[SettingsTabRow]> tabs: [
+        { id: "identity", title: "Identity" },
+        { id: "appearance", title: "Appearance" },
+        { id: "notifications", title: "Notifications" },
+        { id: "security", title: "Security" },
+        { id: "relays", title: "Relays" },
+    ];
 }
