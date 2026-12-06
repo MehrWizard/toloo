@@ -477,6 +477,7 @@ fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapsho
         snapshot.notifications_enabled,
     );
     ui.set_has_identity(snapshot.has_identity);
+    ui.set_vault_auto(snapshot.vault_auto);
     ui.set_identity_label(snapshot.identity_label.into());
     ui.set_identity_initial(snapshot.identity_initial.into());
     let (identity_avatar_path, identity_avatar_palette) = state.avatar(&snapshot.identity_sig_pub);
@@ -770,6 +771,16 @@ fn run_ui(
     let tx = command_tx.clone();
     ui.on_setup_config(move |passphrase| {
         let _ = tx.send(engine::Command::SetupConfig(passphrase.to_string()));
+    });
+    let tx = command_tx.clone();
+    ui.on_set_vault_passphrase(move |passphrase| {
+        let _ = tx.send(engine::Command::SetVaultPassphrase(
+            passphrase.to_string(),
+        ));
+    });
+    let tx = command_tx.clone();
+    ui.on_remove_vault_passphrase(move || {
+        let _ = tx.send(engine::Command::RemoveVaultPassphrase);
     });
     let tx = command_tx.clone();
     ui.on_create_identity(move || {

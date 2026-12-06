@@ -46,8 +46,10 @@ export component AppWindow inherits Window {
     in property <bool> locked: false;
     in property <string> lock-mode: "none";
     in property <string> lock-error: "";
+    in property <bool> vault-auto: true;
     in-out property <string> lock-passphrase: "";
     in-out property <string> lock-confirm: "";
+    in-out property <string> vault-passphrase: "";
     in property <[RelayRow]> relays;
     in property <string> socks5: "";
     in property <[BlockedRow]> blocked;
@@ -100,6 +102,8 @@ export component AppWindow inherits Window {
 
     callback unlock-config(string);
     callback setup-config(string);
+    callback set-vault-passphrase(string);
+    callback remove-vault-passphrase();
     callback create-identity();
     callback restore-identity(string, string);
     callback load-identity-json(string);
@@ -680,6 +684,14 @@ export component AppWindow inherits Window {
 
                 if root.sheet == 3 : SettingsSheet {
                     tab <=> root.settings-tab;
+                    vault-auto: root.vault-auto;
+                    vault-passphrase <=> root.vault-passphrase;
+                    set-vault-passphrase(value) => {
+                        root.set-vault-passphrase(value);
+                    }
+                    remove-vault-passphrase => {
+                        root.remove-vault-passphrase();
+                    }
                     has-identity: root.has-identity;
                     identity-label: root.identity-label;
                     identity-initial: root.identity-initial;

@@ -185,6 +185,8 @@ export component SettingsSheet inherits Rectangle {
     callback load-identity-json(string);
     callback load-encrypted(string, string);
     callback remove-identity();
+    callback set-vault-passphrase(string);
+    callback remove-vault-passphrase();
     callback unblock-node(string);
     callback set-rtl(bool);
     callback set-notifications(bool);
@@ -193,6 +195,8 @@ export component SettingsSheet inherits Rectangle {
     callback stop-host();
     callback set-host-auto-start(bool, string, string);
     in-out property <string> tab: "identity";
+    in property <bool> vault-auto: true;
+    in-out property <string> vault-passphrase: "";
 
     background: transparent;
 
@@ -339,6 +343,47 @@ export component SettingsSheet inherits Rectangle {
 
                 if root.tab == "security" : VerticalLayout {
                 spacing: 10px;
+                Divider {}
+                if root.has-identity : VerticalLayout {
+                    spacing: 8px;
+                    FieldLabel { text: "LOCAL VAULT"; }
+                    Text {
+                        text: root.vault-auto
+                            ? "Encrypted with this device's key. No passphrase prompt."
+                            : "Protected by your passphrase.";
+                        color: Theme.text-2;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+                    if root.vault-auto : VerticalLayout {
+                        spacing: 8px;
+                        TextField {
+                            text <=> root.vault-passphrase;
+                            placeholder: "New passphrase";
+                        }
+                        PrimaryButton {
+                            text: "Set passphrase";
+                            enabled: root.vault-passphrase != "";
+                            clicked => {
+                                root.set-vault-passphrase(root.vault-passphrase);
+                                root.vault-passphrase = "";
+                            }
+                        }
+                    }
+                    if !root.vault-auto : SecondaryButton {
+                        text: "Remove passphrase";
+                        clicked => {
+                            root.vault-passphrase = "";
+                            root.remove-vault-passphrase();
+                        }
+                    }
+                    Text {
+                        text: "The device key is stored in this app's private data. Set a passphrase to require it after a restart.";
+                        color: Theme.muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
                 Divider {}
                 FieldLabel { text: SettingsCopy.encryptedIdentity; }
                 Text {

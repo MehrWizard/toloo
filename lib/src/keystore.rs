@@ -174,6 +174,16 @@ fn derive_key(passphrase: &str, salt: &[u8], preset: Argon2Preset) -> Result<[u8
     Ok(output)
 }
 
+/// Generate a high-entropy passphrase for the device-key vault mode.
+/// The value is stored separately from the encrypted vault, so the vault
+/// remains encrypted at rest without prompting for a user passphrase.
+#[cfg(feature = "argon2")]
+pub fn generate_device_key() -> String {
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).expect("system RNG failure");
+    base64url::encode(&key)
+}
+
 fn generate_salt() -> [u8; SALT_LEN] {
     let mut salt = [0u8; SALT_LEN];
     getrandom::fill(&mut salt).expect("system RNG failure");

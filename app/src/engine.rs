@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -173,6 +173,8 @@ pub enum Command {
     },
     UnlockConfig(String),
     SetupConfig(String),
+    SetVaultPassphrase(String),
+    RemoveVaultPassphrase,
     RemoveIdentity,
     AddRelay(String),
     RemoveRelay(String),
@@ -293,6 +295,7 @@ pub struct Snapshot {
     pub locked: bool,
     pub lock_mode: String,
     pub lock_error: String,
+    pub vault_auto: bool,
     pub rooms: Vec<RoomView>,
     pub messages: Vec<MessageView>,
 }
@@ -548,6 +551,7 @@ impl Default for Snapshot {
             locked: false,
             lock_mode: "none".to_owned(),
             lock_error: String::new(),
+            vault_auto: true,
             rooms: Vec::new(),
             messages: Vec::new(),
         }
@@ -558,6 +562,51 @@ impl Default for Snapshot {
 struct EncryptedConfigFile {
     version: u8,
     blob: String,
+}
+
+const AUTO_KEY_FILE: &str = "config.key";
+
+fn auto_key_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(AUTO_KEY_FILE)
+}
+
+fn read_auto_key(data_dir: &Path) -> Option<String> {
+    std::fs::read_to_string(auto_key_path(data_dir))
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn write_secret(path: &Path, data: &[u8]) -> Result<()> {
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, data)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&temp, path)?;
+    Ok(())
+}
+
+fn ensure_auto_key(data_dir: &Path) -> Result<String> {
+    if let Some(key) = read_auto_key(data_dir) {
+        return Ok(key);
+    }
+    let key = keystore::generate_device_key();
+    write_secret(&auto_key_path(data_dir), key.as_bytes())?;
+    Ok(key)
+}
+
+fn decrypt_config_vault(path: &Path, passphrase: &str) -> Result<Config> {
+    let wrapper: EncryptedConfigFile = serde_json::from_slice(&std::fs::read(path)?)
+        .with_context(|| format!("parsing {}", path.display()))?;
+    if wrapper.version != 1 {
+        bail!("Unsupported local vault version");
+    }
+    let plaintext = keystore::decrypt_key(&EncryptedKey { blob: wrapper.blob }, passphrase)
+        .context("Wrong passphrase or corrupted local vault")?;
+    serde_json::from_slice(&plaintext).context("Local vault is corrupted")
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -652,6 +701,7 @@ struct Engine {
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     relay_service_config: Option<String>,
     passphrase: Option<String>,
+    vault_auto: bool,
     locked: bool,
     lock_mode: String,
     lock_error: String,
@@ -663,6 +713,7 @@ fn config_snapshot(
     locked: bool,
     lock_mode: &str,
     lock_error: &str,
+    vault_auto: bool,
 ) -> Snapshot {
     let node_pub = config
         .identity
@@ -763,6 +814,7 @@ fn config_snapshot(
         locked,
         lock_mode: lock_mode.to_owned(),
         lock_error: lock_error.to_owned(),
+        vault_auto,
         rooms,
         messages: Vec::new(),
     }
@@ -776,19 +828,21 @@ impl Engine {
             .with_context(|| format!("creating {}", data_dir.display()))?;
         let config_path = data_dir.join("config.json");
         let vault_path = data_dir.join("config.vault.json");
-        let (config, locked, lock_mode) = if vault_path.exists() {
-            (Config::default(), true, "unlock".to_owned())
+        let (config, locked, lock_mode, vault_auto, passphrase) = if vault_path.exists() {
+            if let Some(key) = read_auto_key(&data_dir) {
+                match decrypt_config_vault(&vault_path, &key) {
+                    Ok(config) => (config, false, "none".to_owned(), true, Some(key)),
+                    Err(_) => (Config::default(), true, "unlock".to_owned(), false, None),
+                }
+            } else {
+                (Config::default(), true, "unlock".to_owned(), false, None)
+            }
         } else if config_path.exists() {
             let config: Config = serde_json::from_slice(&std::fs::read(&config_path)?)
                 .with_context(|| format!("parsing {}", config_path.display()))?;
-            let locked = config.has_secrets();
-            (
-                config,
-                locked,
-                if locked { "setup" } else { "none" }.to_owned(),
-            )
+            (config, false, "none".to_owned(), true, None)
         } else {
-            (Config::default(), false, "none".to_owned())
+            (Config::default(), false, "none".to_owned(), true, None)
         };
         #[cfg(target_os = "android")]
         eprintln!(
@@ -802,6 +856,7 @@ impl Engine {
                 locked,
                 &lock_mode,
                 "",
+                vault_auto,
             ));
         }
         #[cfg(target_os = "android")]
@@ -861,13 +916,17 @@ impl Engine {
             room_syncs_inflight: HashSet::new(),
             private_sync_inflight: false,
             relay_service_config: None,
-            passphrase: None,
+            passphrase,
+            vault_auto,
             locked,
             lock_mode,
             lock_error: String::new(),
         };
         if engine.config.active.is_none() {
             engine.config.active = engine.config.rooms.first().map(|room| room.pub_key.clone());
+        }
+        if !engine.locked && engine.config.has_secrets() && config_path.exists() {
+            engine.save_config()?;
         }
         engine.maybe_auto_start_host();
         Ok(engine)
@@ -878,25 +937,38 @@ impl Engine {
         let vault_path = self.data_dir.join("config.vault.json");
         let temp = self.data_dir.join("config.tmp");
         if self.config.has_secrets() {
-            let passphrase = self
-                .passphrase
-                .as_deref()
-                .ok_or_else(|| anyhow!("Unlock the local vault first"))?;
-            let encrypted = keystore::encrypt_key(&serde_json::to_vec(&self.config)?, passphrase)?;
+            let passphrase = if self.vault_auto {
+                ensure_auto_key(&self.data_dir)?
+            } else {
+                self.passphrase
+                    .clone()
+                    .ok_or_else(|| anyhow!("Unlock the local vault first"))?
+            };
+            let encrypted =
+                keystore::encrypt_key(&serde_json::to_vec(&self.config)?, &passphrase)?;
             let wrapper = EncryptedConfigFile {
                 version: 1,
                 blob: encrypted.blob,
             };
-            std::fs::write(&temp, serde_json::to_vec_pretty(&wrapper)?)?;
-            std::fs::rename(&temp, &vault_path)?;
+            write_secret(&vault_path, &serde_json::to_vec_pretty(&wrapper)?)?;
             if config_path.exists() {
                 std::fs::remove_file(&config_path)?;
+            }
+            if !self.vault_auto {
+                let key_path = auto_key_path(&self.data_dir);
+                if key_path.exists() {
+                    std::fs::remove_file(key_path)?;
+                }
             }
         } else {
             std::fs::write(&temp, serde_json::to_vec_pretty(&self.config)?)?;
             std::fs::rename(&temp, &config_path)?;
             if vault_path.exists() {
                 std::fs::remove_file(&vault_path)?;
+            }
+            let key_path = auto_key_path(&self.data_dir);
+            if key_path.exists() {
+                std::fs::remove_file(key_path)?;
             }
         }
         Ok(())
@@ -918,9 +990,14 @@ impl Engine {
             self.clear_all_room_caches();
             self.clear_dm_state();
             self.passphrase = Some(passphrase.to_owned());
+            self.vault_auto = false;
             self.locked = false;
             self.lock_mode = "none".to_owned();
             self.lock_error.clear();
+            let key_path = auto_key_path(&self.data_dir);
+            if key_path.exists() {
+                let _ = std::fs::remove_file(key_path);
+            }
             let plain = self.data_dir.join("config.json");
             if plain.exists() {
                 let _ = std::fs::remove_file(plain);
@@ -941,12 +1018,52 @@ impl Engine {
         result
     }
 
+    fn set_vault_passphrase(&mut self, passphrase: &str) -> Result<()> {
+        if passphrase.trim().is_empty() {
+            bail!("Enter a passphrase");
+        }
+        if !self.config.has_secrets() {
+            bail!("Create an identity first");
+        }
+        let old_passphrase = self.passphrase.clone();
+        let old_auto = self.vault_auto;
+        self.passphrase = Some(passphrase.to_owned());
+        self.vault_auto = false;
+        if let Err(error) = self.save_config() {
+            self.passphrase = old_passphrase;
+            self.vault_auto = old_auto;
+            return Err(error);
+        }
+        self.lock_error.clear();
+        self.status = "Local vault protected by passphrase".to_owned();
+        Ok(())
+    }
+
+    fn remove_vault_passphrase(&mut self) -> Result<()> {
+        if !self.config.has_secrets() {
+            bail!("Create an identity first");
+        }
+        let old_passphrase = self.passphrase.clone();
+        let old_auto = self.vault_auto;
+        self.passphrase = None;
+        self.vault_auto = true;
+        if let Err(error) = self.save_config() {
+            self.passphrase = old_passphrase;
+            self.vault_auto = old_auto;
+            return Err(error);
+        }
+        self.lock_error.clear();
+        self.status = "Passphrase removed; using the device key".to_owned();
+        Ok(())
+    }
+
     fn setup_config(&mut self, passphrase: &str) -> Result<()> {
         if passphrase.is_empty() {
             self.lock_error = "Enter a passphrase".to_owned();
             bail!("Enter a passphrase");
         }
         self.passphrase = Some(passphrase.to_owned());
+        self.vault_auto = false;
         let result = self.save_config();
         match result {
             Ok(()) => {
@@ -1328,6 +1445,8 @@ impl Engine {
         match command {
             Command::UnlockConfig(_) => bail!("The local vault is already unlocked"),
             Command::SetupConfig(_) => bail!("The local vault is already protected"),
+            Command::SetVaultPassphrase(passphrase) => self.set_vault_passphrase(&passphrase),
+            Command::RemoveVaultPassphrase => self.remove_vault_passphrase(),
             Command::CreateIdentity => self.create_identity(),
             Command::RestoreIdentity { sig_seed, enc_priv } => {
                 self.restore_identity(&sig_seed, &enc_priv)
@@ -1475,13 +1594,7 @@ impl Engine {
         self.config.identity = Some(node);
         self.clear_all_room_caches();
         self.clear_dm_state();
-        if self.passphrase.is_some() {
-            self.save_config()?;
-        } else {
-            self.locked = true;
-            self.lock_mode = "setup".to_owned();
-            self.lock_error.clear();
-        }
+        self.save_config()?;
         Ok(())
     }
 
@@ -1538,6 +1651,7 @@ impl Engine {
         self.clear_dm_state();
         if !self.config.has_secrets() {
             self.passphrase = None;
+            self.vault_auto = true;
         }
         self.save_config()?;
         self.status = "Identity removed".to_owned();
@@ -4008,6 +4122,7 @@ impl Engine {
             locked: self.locked,
             lock_mode: self.lock_mode.clone(),
             lock_error: self.lock_error.clone(),
+            vault_auto: self.vault_auto,
             rooms,
             messages,
         }
@@ -4353,6 +4468,7 @@ mod tests {
         ));
         let mut engine = Engine::load(dir.clone(), None).expect("engine load");
         engine.passphrase = Some("test passphrase".to_owned());
+        engine.vault_auto = false;
         (engine, dir)
     }
 
@@ -5190,7 +5306,7 @@ mod tests {
     }
 
     #[test]
-    fn first_identity_requires_a_vault_passphrase() {
+    fn device_vault_unlocks_without_a_passphrase() {
         let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
             "toloo-app-setup-test-{}-{}-{id}",
@@ -5199,19 +5315,38 @@ mod tests {
         ));
         let mut engine = Engine::load(dir.clone(), None).unwrap();
         engine.handle(Command::CreateIdentity).unwrap();
-        assert!(engine.locked);
-        assert_eq!(engine.lock_mode, "setup");
-        assert!(engine
-            .handle(Command::AddRelay("ws://127.0.0.1:1".to_owned()))
-            .is_err());
-        assert!(!dir.join("config.vault.json").exists());
-
-        engine
-            .handle(Command::SetupConfig("correct horse".to_owned()))
-            .unwrap();
         assert!(!engine.locked);
+        assert!(engine.vault_auto);
         assert!(dir.join("config.vault.json").exists());
+        assert!(dir.join("config.key").exists());
+        engine
+            .handle(Command::AddRelay("ws://127.0.0.1:1".to_owned()))
+            .unwrap();
         drop(engine);
+
+        let mut reloaded = Engine::load(dir.clone(), None).unwrap();
+        assert!(!reloaded.locked);
+        assert!(reloaded.config.identity.is_some());
+        reloaded
+            .handle(Command::SetVaultPassphrase("correct horse".to_owned()))
+            .unwrap();
+        assert!(!dir.join("config.key").exists());
+        drop(reloaded);
+
+        let mut protected = Engine::load(dir.clone(), None).unwrap();
+        assert!(protected.locked);
+        protected
+            .handle(Command::UnlockConfig("correct horse".to_owned()))
+            .unwrap();
+        protected.handle(Command::RemoveVaultPassphrase).unwrap();
+        assert!(!protected.locked);
+        assert!(dir.join("config.key").exists());
+        drop(protected);
+
+        let auto = Engine::load(dir.clone(), None).unwrap();
+        assert!(!auto.locked);
+        assert!(auto.config.identity.is_some());
+        drop(auto);
         let _ = std::fs::remove_dir_all(dir);
     }
 
