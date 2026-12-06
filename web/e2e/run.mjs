@@ -289,11 +289,22 @@ async function main() {
             `!!document.querySelector(".emoji-keyboard")`,
             "emoji keyboard",
         );
+        const emojiCategories = await alice.page.evaluate(
+            `document.querySelectorAll(".emoji-categories button").length`,
+        );
+        if (emojiCategories < 5) throw new Error("missing emoji categories");
+        await alice.page.setValue('[aria-label="Search emoji"]', "pizza");
+        await alice.page.wait(
+            `[...document.querySelectorAll(".emoji-key")].some((node) => node.textContent === "🍕")`,
+            "emoji search result",
+        );
         await alice.page.click(".emoji-key");
         const emojiDraft = await alice.page.evaluate(
             `document.querySelector('[aria-label="Message"]').value`,
         );
-        if (!emojiDraft) throw new Error("emoji did not reach the composer");
+        if (!emojiDraft.includes("🍕")) {
+            throw new Error("search did not filter the emoji grid");
+        }
         await alice.page.click('[aria-label="Emoji"]');
         await alice.page.wait(
             `document.activeElement === document.querySelector('[aria-label="Message"]')`,

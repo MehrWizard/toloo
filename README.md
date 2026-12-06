@@ -160,8 +160,11 @@ toloo-core  ←  toloo-lib  ←  toloo-cli
   and event logic live in `toloo-core`; clients must not duplicate it.
   `toloo-ffi` is intentionally not used.
 - **Identity and room keys are encrypted at rest.** Native uses
-  `config.vault.json`; web uses the passphrase vault in IndexedDB. Do not
-  reintroduce plaintext private-key fields.
+  `config.vault.json`, encrypted either by an optional user passphrase or by a
+  random device key stored with private permissions (`config.key`); web uses
+  the equivalent vault and device key in IndexedDB. The passphrase is optional
+  and can be enabled or removed from Security settings. Do not reintroduce
+  plaintext private-key fields.
 - **Specs live in this repo.** The normative RFC documents are in `specs/`;
   update code and specification together, and keep the spec index and links
   current.

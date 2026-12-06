@@ -76,6 +76,15 @@ git. Current remaining work, in priority order:
 - [x] Native: restore per-room and per-DM scroll offsets on switch, falling
       back to the bottom for keys without a saved position. Verified in a caged
       niri session for rooms and encrypted DMs.
+- [x] Native and web: auto-growing multiline composer, viewport re-pinning
+      when the IME/emoji panel/composer changes height, stable drag selection,
+      Telegram-style emoji categories with search, one compose action for new
+      messages/rooms/joins, and categorized settings tabs.
+- [x] Optional passphrase: new native and web identities use an encrypted vault
+      unlocked by a device key, with passphrase enable/remove controls in
+      Security settings. Existing passphrase vaults still unlock normally.
+- [x] Native/web parity contract test covering settings sections and tabs,
+      generated emoji data, theme tokens, icons, and breakpoints.
 - [ ] Validate soft-keyboard/IME behavior on physical Android hardware; the
       emulator smoke cannot cover OEM keyboards.
 

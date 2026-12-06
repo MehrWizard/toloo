@@ -84,7 +84,10 @@ updated (major version bump).
 - MUST NOT be stored in plaintext files or environment variables
 
 **Room keys (room_priv):**
-- MUST be encrypted with a local key-encryption mechanism (passphrase/KMS/HSM)
+- MUST be encrypted with a local key-encryption mechanism (passphrase, OS
+  keychain/KMS, HSM, or a device key file with restrictive permissions)
+- MAY use the device key as the default mechanism; a user passphrase is
+  optional and, when set, replaces the device key for unlocking
 - SHOULD be backed up securely (encrypted cloud, paper wallet)
 - MUST be transmitted out-of-band for key transfer (never via protocol)
 
