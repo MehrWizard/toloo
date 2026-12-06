@@ -1210,7 +1210,7 @@ impl Engine {
                 if inner.d.ts > latest_ts {
                     latest_ts = inner.d.ts;
                     preview = preview_text(&body);
-                    time_label = clock(inner.d.ts);
+                    time_label = clock_short(inner.d.ts);
                 }
             }
         }
@@ -3096,7 +3096,7 @@ impl Engine {
                 peer,
                 DmThread {
                     preview: preview_text(&latest.body),
-                    time_label: clock(latest.ts),
+                    time_label: clock_short(latest.ts),
                     latest_ts: latest.ts,
                     unread,
                     messages,
@@ -4545,6 +4545,11 @@ fn short_key(value: &str) -> String {
 fn clock(timestamp: u64) -> String {
     let seconds = (timestamp / 1000) % 86_400;
     format!("{:02}:{:02} UTC", seconds / 3_600, (seconds % 3_600) / 60)
+}
+
+fn clock_short(timestamp: u64) -> String {
+    let seconds = (timestamp / 1000) % 86_400;
+    format!("{:02}:{:02}", seconds / 3_600, (seconds % 3_600) / 60)
 }
 
 fn day_label(timestamp: u64) -> String {

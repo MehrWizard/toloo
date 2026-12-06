@@ -118,6 +118,14 @@ export component Avatar inherits Rectangle {
     background: transparent;
     clip: false;
 
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.avatar-size / 2;
+        background: Theme.avatar-palette[root.palette];
+        opacity: 0.18;
+    }
+
     Path {
         width: root.avatar-size * 0.72;
         height: root.avatar-size * 0.72;

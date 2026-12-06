@@ -9,6 +9,13 @@ export function formatTime(timestamp: number): string {
     return `${hours}:${minutes} UTC`;
 }
 
+export function formatTimeShort(timestamp: number): string {
+    const date = new Date(timestamp);
+    const hours = String(date.getUTCHours()).padStart(2, "0");
+    const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+    return `${hours}:${minutes}`;
+}
+
 export function formatDay(timestamp: number): string {
     const date = new Date(timestamp);
     const year = date.getUTCFullYear();

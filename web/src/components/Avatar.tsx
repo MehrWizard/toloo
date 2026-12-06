@@ -25,13 +25,20 @@ export function Avatar(props: {
 }): JSX.Element {
     const size = () => props.size ?? 36;
     const spec = () => specFor(props.publicKey);
+    const color = () => {
+        const value = spec();
+        return value ? AVATAR_PALETTE[value.palette] : "var(--line)";
+    };
     return (
         <span
             class={`pk-avatar${props.class ? ` ${props.class}` : ""}`}
-            style={{
-                width: `${size()}px`,
-                height: `${size()}px`,
-            }}
+            style={
+                {
+                    width: `${size()}px`,
+                    height: `${size()}px`,
+                    "--avatar-color": color(),
+                } as JSX.CSSProperties
+            }
             title={props.label}
             aria-label={props.label}
         >

@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import type { TolooClient } from "../lib/client";
 import type { RoomRecord } from "../lib/db";
-import { copyText, formatTime, shortKey } from "../lib/ui";
+import { copyText, formatTimeShort, shortKey } from "../lib/ui";
 import { SIDEBAR_TABS } from "../generated/design";
 import { Avatar } from "./Avatar";
 import {
@@ -358,7 +358,7 @@ export function Sidebar(props: {
                                     </span>
                                     <span class="room-row-meta">
                                         <span class="room-row-time">
-                                            {row.ts ? formatTime(row.ts) : ""}
+                                            {row.ts ? formatTimeShort(row.ts) : ""}
                                         </span>
                                         <Show when={row.unread > 0}>
                                             <span class="room-row-unread">
