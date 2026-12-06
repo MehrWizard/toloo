@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const assetsDir = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.dirname(assetsDir);
+const read = (relative) => readFileSync(path.join(repo, relative), "utf8");
+const readJson = (relative) => JSON.parse(read(relative));
+const contract = readJson("assets/contract.json");
+
+function generatedTsArray(name) {
+    const source = read("web/src/generated/design.ts");
+    const match = source.match(
+        new RegExp(`export const ${name} = ([\\s\\S]*?) as const;`),
+    );
+    assert.ok(match, `missing generated array ${name}`);
+    return JSON.parse(match[1]);
+}
+
+function settingsIds(platform) {
+    return contract.settings
+        .filter(
+            (section) =>
+                !section.platforms || section.platforms.includes(platform),
+        )
+        .map((section) => section.id);
+}
+
+function themeValues() {
+    const native = new Map(
+        [
+            ...read("app/ui/theme.slint").matchAll(
+                /out property <(?:color|length)> ([\w-]+): ([^;]+);/g,
+            ),
+        ].map((match) => [match[1], match[2].trim()]),
+    );
+    const root = read("web/src/generated/design.css").match(
+        /:root \{([\s\S]*?)\n\}/,
+    );
+    assert.ok(root, "web design.css has no :root block");
+    const web = new Map(
+        [...root[1].matchAll(/--([\w-]+): ([^;]+);/g)].map((match) => [
+            match[1],
+            match[2].trim(),
+        ]),
+    );
+    return { native, web };
+}
+
+test("settings tabs are valid and ordered", () => {
+    const tabs = contract.settingsTabs;
+    assert.equal(new Set(tabs.map((tab) => tab.id)).size, tabs.length);
+    const tabIds = new Set(tabs.map((tab) => tab.id));
+    for (const section of contract.settings) {
+        assert.ok(
+            tabIds.has(section.tab),
+            `${section.id} points at unknown tab ${section.tab}`,
+        );
+        const platforms = section.platforms ?? ["native", "web"];
+        for (const platform of platforms) {
+            assert.ok(
+                platform === "native" || platform === "web",
+                `${section.id} has unknown platform ${platform}`,
+            );
+        }
+    }
+    assert.deepEqual(generatedTsArray("SETTINGS_TABS"), tabs);
+    assert.deepEqual(generatedTsArray("SETTINGS_SECTIONS"), contract.settings);
+});
+
+test("native and web render the contract settings sections", () => {
+    const nativeCopy = new Map(
+        [
+            ...read("app/ui/design-copy.slint").matchAll(
+                /out property <string> (\w+): "([^"]*)";/g,
+            ),
+        ].map((match) => [match[1], match[2]]),
+    );
+    for (const section of contract.settings) {
+        assert.equal(nativeCopy.get(section.id), section.title);
+    }
+
+    const nativeRefs = new Set(
+        [
+            ...read("app/ui/sheets.slint").matchAll(
+                /SettingsCopy\.(\w+)/g,
+            ),
+        ].map((match) => match[1]),
+    );
+    assert.deepEqual(
+        [...nativeRefs].sort(),
+        settingsIds("native").sort(),
+        "native settings sections drifted from the contract",
+    );
+
+    const webRefs = new Set(
+        [...read("web/src/components/Modals.tsx").matchAll(
+            /sectionTitle\("(\w+)"\)/g,
+        )].map((match) => match[1]),
+    );
+    assert.deepEqual(
+        [...webRefs].sort(),
+        settingsIds("web").sort(),
+        "web settings sections drifted from the contract",
+    );
+
+    const generatedTabs = [
+        ...read("app/ui/design-copy.slint").matchAll(
+            /\{ id: "([^"]+)", title: "([^"]*)" \}/g,
+        ),
+    ].map((match) => ({ id: match[1], title: match[2] }));
+    assert.deepEqual(generatedTabs, contract.settingsTabs);
+});
+
+test("emoji datasets are generated from the contract", () => {
+    const expected = contract.emojiCategories.flatMap((category) =>
+        category.emojis.map(([emoji, name, keywords = ""]) => ({
+            emoji,
+            name,
+            keywords,
+        })),
+    );
+    assert.ok(expected.length > 0);
+    for (const category of contract.emojiCategories) {
+        const seen = new Set();
+        for (const [emoji, name] of category.emojis) {
+            assert.ok(emoji.length > 0);
+            assert.ok(name.length > 0, `${category.id} has an unnamed emoji`);
+            assert.ok(
+                !seen.has(emoji),
+                `${category.id} contains duplicate ${emoji}`,
+            );
+            seen.add(emoji);
+        }
+    }
+
+    const rust = [
+        ...read("app/src/emoji_data.rs").matchAll(
+            /EmojiEntry \{ emoji: "([^"]*)", name: "([^"]*)", keywords: "([^"]*)" \}/g,
+        ),
+    ].map((match) => ({
+        emoji: match[1],
+        name: match[2],
+        keywords: match[3],
+    }));
+    assert.deepEqual(rust, expected);
+
+    const web = [
+        ...read("web/src/generated/emoji.ts").matchAll(
+            /\{ emoji: "([^"]*)", name: "([^"]*)", keywords: "([^"]*)" \}/g,
+        ),
+    ].map((match) => ({
+        emoji: match[1],
+        name: match[2],
+        keywords: match[3],
+    }));
+    assert.deepEqual(web, expected);
+
+    const expectedIds = contract.emojiCategories.map((category) => category.id);
+    const rustIds = [
+        ...read("app/src/emoji_data.rs").matchAll(/\n        id: "([^"]+)",/g),
+    ].map((match) => match[1]);
+    assert.deepEqual(rustIds, expectedIds);
+    const webIds = [
+        ...read("web/src/generated/emoji.ts").matchAll(/\n        id: "([^"]+)",/g),
+    ].map((match) => match[1]);
+    assert.deepEqual(webIds, expectedIds);
+});
+
+test("theme tokens stay in parity; only accents differ", () => {
+    const { native, web } = themeValues();
+    const tokens = {
+        bg: "bg",
+        "bg-raised": "bg-raised",
+        surface: "panel",
+        "surface-2": "panel-2",
+        "surface-3": "panel-3",
+        border: "line",
+        "border-strong": "line-strong",
+        accent: "accent",
+        "accent-strong": "accent-strong",
+        "accent-ink": "accent-ink",
+        text: "text",
+        "text-2": "text-soft",
+        muted: "muted",
+        success: "success",
+        warn: "warn",
+        danger: "danger",
+        "bubble-mine": "bubble-mine",
+        "bubble-mine-border": "bubble-mine-border",
+        radius: "radius",
+        "radius-sm": "radius-sm",
+        "sidebar-width": "sidebar-width",
+        "rail-width": "rail-width",
+        "header-height": "header-height",
+        "settings-width": "settings-width",
+        "touch-target": "touch-target",
+        "font-xs": "font-xs",
+        "font-sm": "font-sm",
+        "font-ui": "font-ui",
+        "font-title": "font-title",
+        "font-brand": "font-brand",
+    };
+    for (const [nativeName, webName] of Object.entries(tokens)) {
+        assert.equal(
+            native.get(nativeName),
+            web.get(webName),
+            `${nativeName}/${webName} drifted`,
+        );
+    }
+    assert.equal(native.get("accent"), contract.colors.native.accent);
+    assert.equal(
+        native.get("accent-strong"),
+        contract.colors.native.accentStrong,
+    );
+    assert.equal(native.get("accent-ink"), contract.colors.native.accentInk);
+    assert.equal(web.get("accent"), contract.colors.web.accent);
+    assert.equal(web.get("accent-strong"), contract.colors.web.accentStrong);
+    assert.equal(web.get("accent-ink"), contract.colors.web.accentInk);
+});
+
+test("icon references are declared in the shared contract", () => {
+    const declared = new Set(contract.icons);
+    for (const file of readdirSync(path.join(assetsDir, "icons"))) {
+        if (file.endsWith(".svg")) {
+            assert.ok(
+                declared.has(file.slice(0, -4)),
+                `assets/icons/${file} is not in contract.icons`,
+            );
+        }
+    }
+    for (const file of readdirSync(path.join(repo, "app", "ui"))) {
+        if (!file.endsWith(".slint")) continue;
+        const source = read(path.join("app/ui", file));
+        for (const match of source.matchAll(
+            /@image-url\("\.\.\/\.\.\/assets\/icons\/([^"]+)\.svg"\)/g,
+        )) {
+            assert.ok(
+                declared.has(match[1]),
+                `app/ui/${file} references undeclared icon ${match[1]}`,
+            );
+        }
+    }
+    const generatedIcons = new Set(
+        [
+            ...read("web/src/generated/icons.ts").matchAll(
+                /^    (\w+): /gm,
+            ),
+        ].map((match) => match[1]),
+    );
+    assert.deepEqual([...generatedIcons].sort(), [...declared].sort());
+});
+
+test("responsive breakpoints use the shared values", () => {
+    const phoneMin = contract.breakpoints.phoneMax + 1;
+    const tabletMin = contract.breakpoints.tabletMax + 1;
+    const native = read("app/ui/app.slint");
+    assert.ok(native.includes(`root.width < ${phoneMin}px`));
+    assert.ok(native.includes(`root.width >= ${phoneMin}px`));
+    assert.ok(native.includes(`root.width < ${tabletMin}px`));
+
+    const css = read("web/src/styles.css");
+    assert.ok(css.includes(`max-width: ${contract.breakpoints.phoneMax}px`));
+    assert.ok(css.includes(`min-width: ${phoneMin}px`));
+    assert.ok(css.includes(`max-width: ${contract.breakpoints.tabletMax}px`));
+});

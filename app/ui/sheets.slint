@@ -433,7 +433,7 @@ export component SettingsSheet inherits Rectangle {
                 }
 
                 Divider {}
-                FieldLabel { text: "SOCKS5 PROXY"; }
+                FieldLabel { text: SettingsCopy.socks5; }
                 Text {
                     text: root.socks5 == "" ? "Direct connections" : root.socks5;
                     color: Theme.text-2;

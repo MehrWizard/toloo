@@ -35,7 +35,10 @@ export function SettingsModal(props: {
     const [encPriv, setEncPriv] = createSignal("");
     const [identityJson, setIdentityJson] = createSignal("");
     const [encryptedBlob, setEncryptedBlob] = createSignal("");
-    const [tab, setTab] = createSignal(SETTINGS_TABS[0].id);
+    type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
+    const [tab, setTab] = createSignal<SettingsTabId>(
+        SETTINGS_TABS[0].id as SettingsTabId,
+    );
 
     function sectionTitle(id: string): string {
         return (
