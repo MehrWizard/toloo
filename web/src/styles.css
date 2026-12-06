@@ -1449,17 +1449,58 @@ textarea:focus {
 .emoji-keyboard {
     flex: 0 0 auto;
     min-height: 180px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     border-top: 1px solid var(--line);
     background: var(--bg);
-    padding: 8px 8px max(8px, env(safe-area-inset-bottom));
+}
+
+.emoji-search {
+    flex: 0 0 auto;
+    padding: 6px 8px;
+}
+
+.emoji-search input {
+    height: 34px;
+    padding: 0 10px;
+    font-size: var(--font-sm);
+}
+
+.emoji-categories {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 2px;
+    padding: 0 6px 6px;
+}
+
+.emoji-categories button {
+    flex: 1;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    font-size: 18px;
+    line-height: 1;
+}
+
+.emoji-categories button:hover,
+.emoji-categories button.active {
+    background: var(--panel-2);
 }
 
 .emoji-keyboard-grid {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
     gap: 2px;
+    align-content: start;
+    padding: 2px 8px max(8px, env(safe-area-inset-bottom));
 }
 
 .emoji-key {

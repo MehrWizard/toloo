@@ -9,9 +9,9 @@ import {
     type JSX,
 } from "solid-js";
 import type { TolooClient } from "../lib/client";
-import { EMOJIS } from "../lib/emoji";
 import { formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
 import { Avatar } from "./Avatar";
+import { EmojiPanel } from "./EmojiPanel";
 import {
     ArrowLeftIcon,
     EmojiIcon,
@@ -369,26 +369,7 @@ export function DmThread(props: {
                 </div>
             </form>
             <Show when={emojiOpen()}>
-                <div
-                    class="emoji-keyboard"
-                    style={{ height: `${emojiHeight()}px` }}
-                    role="group"
-                    aria-label="Emoji keyboard"
-                >
-                    <div class="emoji-keyboard-grid">
-                        <For each={EMOJIS}>
-                            {(emoji) => (
-                                <button
-                                    type="button"
-                                    class="emoji-key"
-                                    onClick={() => insertEmoji(emoji)}
-                                >
-                                    {emoji}
-                                </button>
-                            )}
-                        </For>
-                    </div>
-                </div>
+                <EmojiPanel height={emojiHeight()} onPick={insertEmoji} />
             </Show>
         </section>
     );

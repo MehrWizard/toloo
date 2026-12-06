@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { PrimaryButton, TextField } from "components.slint";
-import { BlockedRow, DmRow, MessageRow, RelayRow, RoomRow } from "models.slint";
+import { BlockedRow, DmRow, EmojiCategoryRow, MessageRow, RelayRow, RoomRow } from "models.slint";
 import { RoomsPane } from "rooms.slint";
 import { ChatPane } from "chat.slint";
 import { AddRoomSheet, AlertSheet, DmSheet, ExportSheet, ImportSheet, RenameSheet, SettingsSheet } from "sheets.slint";
@@ -60,6 +60,10 @@ export component AppWindow inherits Window {
     in property <string> active-dm-avatar-path;
     in property <int> active-dm-avatar-palette: 0;
     in property <[MessageRow]> messages;
+    in property <[EmojiCategoryRow]> emoji-categories;
+    in property <[string]> emoji-results;
+    in-out property <string> emoji-query: "";
+    in-out property <string> emoji-category: "smileys";
 
     in-out property <string> search: "";
     in-out property <int> page: 0;
@@ -143,6 +147,7 @@ export component AppWindow inherits Window {
     callback delete-selected([string]);
     callback react-message(string, string, string);
     callback edit-message(string, string, string);
+    callback search-emoji(string, string);
     callback share-text(string);
     callback save-scroll(string, length, bool);
     in property <length> scroll-restore-y: 0px;
@@ -158,32 +163,19 @@ export component AppWindow inherits Window {
     private property <length> keyboard-height: root.virtual-keyboard-size.height > 0px
         ? root.virtual-keyboard-size.height : 0px;
     // Keep the emoji panel independent of transient IME animation frames.
-    // On some Android versions virtual-keyboard-size reports only the
-    // navigation-bar inset while the keyboard is hidden, which used to
-    // collapse this panel to its 1px border.
-    private property <length> emoji-panel-height: min(340px, max(220px, root.height * 0.4));
+    // When its search field opens the keyboard, the panel moves above the IME
+    // instead of being covered by it.
+    private property <length> emoji-panel-height: min(420px, max(280px, root.height * 0.5));
+    private property <length> emoji-inset: root.emoji-panel-height
+        + root.keyboard-height
+        + (root.keyboard-height > 0px ? 0px : root.inset-bottom);
     private property <length> bottom-inset: root.emoji-open
-        ? root.emoji-panel-height + root.inset-bottom
+        ? root.emoji-inset
         : max(root.inset-bottom, root.keyboard-height);
     private property <length> content-height: root.height - root.inset-top
         - root.bottom-inset;
     private property <bool> can-back: root.feedback-open || root.sheet != 0
         || root.emoji-open || (root.phone && root.page == 1);
-    private property <[string]> emojis: [
-        "😀", "😂", "😊", "😍", "🤔", "😎", "😢", "😡",
-        "👍", "👎", "🙏", "👏", "💪", "🤝", "👋", "❤️",
-        "🔥", "✨", "🎉", "💯", "🌙", "☀️", "🌱", "🍀",
-        "🍕", "☕", "🎵", "📎", "✅", "❌", "🔒", "🔗",
-        "😅", "🤣", "🙂", "🙃", "😉", "😇", "🥰", "😘",
-        "😋", "😜", "🤪", "🤗", "🤫", "🤭", "😴", "🤤",
-        "🥳", "😏", "😒", "😞", "😔", "😟", "😕", "🙁",
-        "😣", "😖", "😫", "😩", "🥺", "😭", "😤", "😠",
-        "🤬", "😱", "😨", "😰", "😥", "😓", "🤯", "😳",
-        "🥵", "🥶", "😵", "🤐", "🤢", "🤮", "🤧", "😷",
-        "🤒", "🤕", "🤑", "🤠", "😈", "👿", "👻", "💀",
-        "🤖", "💩", "😺", "😸", "😹", "😻", "😼", "😽"
-    ];
-
     changed emoji-open => {
         if (root.emoji-open) {
             key-scope.focus();
@@ -375,7 +367,7 @@ export component AppWindow inherits Window {
             y: root.inset-top;
             width: root.width - root.inset-left - root.inset-right;
             height: root.height - root.inset-top
-                - (root.emoji-open ? root.inset-bottom : root.bottom-inset);
+                - (root.emoji-open ? root.keyboard-height : root.bottom-inset);
             spacing: 0px;
             RoomsPane {
                 width: root.tablet ? Theme.rail-width : Theme.sidebar-width;
@@ -506,14 +498,13 @@ export component AppWindow inherits Window {
             x: root.phone
                 ? root.inset-left
                 : root.inset-left + (root.tablet ? Theme.rail-width : Theme.sidebar-width) + 1px;
-            y: root.phone
-                ? root.height - root.bottom-inset
-                : root.height - root.inset-bottom - root.emoji-panel-height;
+            y: root.height - root.bottom-inset;
             width: root.phone
                 ? root.width - root.inset-left - root.inset-right
                 : root.width - root.inset-left - root.inset-right
                     - (root.tablet ? Theme.rail-width : Theme.sidebar-width) - 1px;
-            height: root.phone ? root.bottom-inset : root.emoji-panel-height;
+            height: root.emoji-panel-height
+                + (root.keyboard-height > 0px ? 0px : root.inset-bottom);
             background: Theme.bg;
 
             Rectangle {
@@ -523,38 +514,93 @@ export component AppWindow inherits Window {
                 background: Theme.border;
             }
 
-            ScrollView {
+            VerticalLayout {
                 y: 1px;
-                width: 100%;
-                height: parent.height - 1px;
-                vertical-scrollbar-policy: always-off;
+                spacing: 0px;
 
-                FlexboxLayout {
-                    width: 100%;
+                HorizontalLayout {
+                    height: 52px;
                     padding-left: 8px;
-                    padding-top: 8px;
                     padding-right: 8px;
-                    padding-bottom: root.phone ? 8px + root.inset-bottom : 8px;
-                    spacing: 4px;
-                    flex-wrap: wrap;
-                    alignment: start;
+                    cross-axis-alignment: center;
+                    TextField {
+                        horizontal-stretch: 1;
+                        field-height: 36px;
+                        fill: Theme.surface;
+                        stroke: Theme.border;
+                        inset-x: 9px;
+                        text <=> root.emoji-query;
+                        placeholder: "Search emoji";
+                        edited => {
+                            root.search-emoji(root.emoji-query, root.emoji-category);
+                        }
+                    }
+                }
 
-                    for emoji in root.emojis : Rectangle {
-                        width: 38px;
-                        height: 38px;
+                HorizontalLayout {
+                    height: 40px;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 2px;
+                    cross-axis-alignment: center;
+                    for category in root.emoji-categories : Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
                         border-radius: Theme.radius-sm;
-                        background: emoji-touch.pressed ? Theme.surface-2 : transparent;
+                        background: root.emoji-category == category.id
+                            ? Theme.surface-2 : transparent;
                         Text {
-                            text: emoji;
-                            font-size: 21px;
+                            text: category.glyph;
+                            font-size: 20px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                             width: 100%;
                             height: 100%;
                         }
-                        emoji-touch := TouchArea {
+                        TouchArea {
                             clicked => {
-                                root.message-input = root.message-input + emoji;
+                                root.emoji-category = category.id;
+                                root.emoji-query = "";
+                                root.search-emoji("", category.id);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    vertical-scrollbar-policy: always-off;
+
+                    FlexboxLayout {
+                        width: 100%;
+                        padding-left: 8px;
+                        padding-top: 8px;
+                        padding-right: 8px;
+                        padding-bottom: 8px
+                            + (root.keyboard-height > 0px ? 0px : root.inset-bottom);
+                        spacing: 4px;
+                        flex-wrap: wrap;
+                        alignment: start;
+
+                        for emoji in root.emoji-results : Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            border-radius: Theme.radius-sm;
+                            background: emoji-touch.pressed ? Theme.surface-2 : transparent;
+                            Text {
+                                text: emoji;
+                                font-size: 21px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: 100%;
+                                height: 100%;
+                            }
+                            emoji-touch := TouchArea {
+                                clicked => {
+                                    root.message-input = root.message-input + emoji;
+                                }
                             }
                         }
                     }

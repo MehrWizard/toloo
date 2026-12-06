@@ -10,10 +10,10 @@ import {
 } from "solid-js";
 import type { Message, TolooClient } from "../lib/client";
 import type { RoomRecord } from "../lib/db";
-import { EMOJIS } from "../lib/emoji";
 import { copyText, formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
 import { Avatar } from "./Avatar";
 import { DropdownMenu, menuPosition, type DropdownEntry } from "./Dropdown";
+import { EmojiPanel } from "./EmojiPanel";
 import { ReactionPicker } from "./ReactionPicker";
 import {
     ArrowLeftIcon,
@@ -1156,26 +1156,10 @@ export function Chat(props: {
                             </div>
                         </form>
                         <Show when={emojiOpen()}>
-                            <div
-                                class="emoji-keyboard"
-                                style={{ height: `${emojiHeight()}px` }}
-                                role="group"
-                                aria-label="Emoji keyboard"
-                            >
-                                <div class="emoji-keyboard-grid">
-                                    <For each={EMOJIS}>
-                                        {(emoji) => (
-                                            <button
-                                                type="button"
-                                                class="emoji-key"
-                                                onClick={() => insertEmoji(emoji)}
-                                            >
-                                                {emoji}
-                                            </button>
-                                        )}
-                                    </For>
-                                </div>
-                            </div>
+                            <EmojiPanel
+                                height={emojiHeight()}
+                                onPick={insertEmoji}
+                            />
                         </Show>
                     </>
                 )}

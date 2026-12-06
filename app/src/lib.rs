@@ -11,6 +11,7 @@ use anyhow::Result;
 use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 use toloo_lib::avatar::AvatarSpec;
 
+mod emoji_data;
 mod engine;
 mod platform;
 mod pool_lock;
@@ -726,6 +727,31 @@ fn run_ui(
 ) -> Result<()> {
     let ui = AppWindow::new()?;
     let ui_state = Rc::new(RefCell::new(UiState::new(&ui)));
+
+    let emoji_categories = emoji_data::CATEGORIES
+        .iter()
+        .map(|category| EmojiCategoryRow {
+            id: category.id.into(),
+            title: category.title.into(),
+            glyph: category.glyph.into(),
+        })
+        .collect::<Vec<_>>();
+    ui.set_emoji_categories(ModelRc::new(VecModel::from(emoji_categories)));
+    let emoji_results: Rc<VecModel<slint::SharedString>> = Rc::new(VecModel::from(
+        emoji_data::search("smileys", "")
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    ));
+    ui.set_emoji_results(ModelRc::new(emoji_results.clone()));
+    ui.on_search_emoji(move |query, category| {
+        emoji_results.set_vec(
+            emoji_data::search(category.as_str(), query.as_str())
+                .into_iter()
+                .map(slint::SharedString::from)
+                .collect::<Vec<_>>(),
+        );
+    });
 
     let scroll_state = Rc::clone(&ui_state);
     ui.on_save_scroll(move |key, y, bottom| {
