@@ -1,4 +1,4 @@
-import { For, createMemo, createSignal, type JSX } from "solid-js";
+import { For, createEffect, createMemo, createSignal, type JSX } from "solid-js";
 import { EMOJI_CATEGORIES, searchEmojis } from "../lib/emoji";
 
 export function EmojiPanel(props: {
@@ -8,6 +8,13 @@ export function EmojiPanel(props: {
     const [category, setCategory] = createSignal(EMOJI_CATEGORIES[0].id);
     const [query, setQuery] = createSignal("");
     const results = createMemo(() => searchEmojis(category(), query()));
+    let grid: HTMLDivElement | undefined;
+
+    createEffect(() => {
+        category();
+        query();
+        if (grid) grid.scrollTop = 0;
+    });
 
     return (
         <div
@@ -47,7 +54,7 @@ export function EmojiPanel(props: {
                     )}
                 </For>
             </div>
-            <div class="emoji-keyboard-grid">
+            <div ref={grid} class="emoji-keyboard-grid">
                 <For each={results()}>
                     {(emoji) => (
                         <button

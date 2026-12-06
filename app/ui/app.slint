@@ -555,6 +555,7 @@ export component AppWindow inherits Window {
                         text <=> root.emoji-query;
                         placeholder: "Search emoji";
                         edited => {
+                            emoji-scroll.content-y = 0px;
                             root.search-emoji(root.emoji-query, root.emoji-category);
                         }
                     }
@@ -584,6 +585,7 @@ export component AppWindow inherits Window {
                             clicked => {
                                 root.emoji-category = category.id;
                                 root.emoji-query = "";
+                                emoji-scroll.content-y = 0px;
                                 root.search-emoji("", category.id);
                             }
                         }
@@ -592,7 +594,7 @@ export component AppWindow inherits Window {
 
                 Rectangle { height: 1px; background: Theme.border; }
 
-                ScrollView {
+                emoji-scroll := ScrollView {
                     vertical-stretch: 1;
                     vertical-scrollbar-policy: always-off;
 
