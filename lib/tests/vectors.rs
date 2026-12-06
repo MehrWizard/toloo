@@ -477,7 +477,9 @@ fn e10_basic_membership_sequence() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
-    let mut tc = now;
+    // Authored events use their own wall-clock timestamp; leave headroom so the
+    // commit timestamp cannot land one millisecond behind them.
+    let mut tc = now + 60_000;
     let commit = |env, tc| wrap_commit(env, &room, tc).unwrap();
 
     // seq 1: Arta joins
@@ -567,7 +569,9 @@ fn e10_unban_then_rejoin() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
-    let mut tc = now;
+    // Authored events use their own wall-clock timestamp; leave headroom so the
+    // commit timestamp cannot land one millisecond behind them.
+    let mut tc = now + 60_000;
 
     // Ban Arta
     let ban = make_envelope(
