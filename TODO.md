@@ -17,7 +17,9 @@ git. Current remaining work, in priority order:
 - [x] Removed the relay footer; the inbox header now shows signal + best sync
       RTT, colored green/yellow/red.
 - [x] Mini Apps uses a centered apps icon instead of the off-center logo mark.
-- [ ] Pixel baselines and real-device animation/IME checks remain open.
+- [x] Deterministic UI fixture and pixel baselines for inbox + emoji scenes
+      in CI (0.15% changed-pixel budget).
+- [ ] Real-device animation/IME checks remain open.
 
 ## 0.2.0 UI foundation
 
@@ -41,8 +43,9 @@ git. Current remaining work, in priority order:
 - [x] Expanded parity tests (tabs, themes, patterns, motion, icon
       safety), browser E2E for the inbox shell/appearance/message menu, and
       optional E2E screenshots via `TOLOO_E2E_ARTIFACTS`.
-- [ ] Pixel-diff baselines per platform/theme, and real-device motion/IME
-      frame checks. Screenshots are review artifacts, not gates yet.
+- [x] Pixel-diff baselines for the deterministic web fixture; the baseline
+      is a gate. Native/theme matrix baselines and real-device motion/IME
+      frame checks remain open.
 
 ## Documentation & repository hygiene
 

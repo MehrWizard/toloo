@@ -103,6 +103,11 @@ contract.
 - **Latency indicator** is covered by layout tests; its value comes from real
   sync round-trips.
 - **Emoji search** unit tests cover English, Persian, Spanish, and diacritics.
+- **Pixel baselines** (`npm run test:visual`): a fixed-data gallery page is
+  captured at 1200×800 for the inbox and emoji scenes and compared with
+  committed baselines. CI fails above a 0.15% changed-pixel budget. Rebuild the
+  fixture with `TOLOO_GALLERY=1 npm run build:visual`; `test:visual` creates
+  missing baselines, which must be reviewed and committed.
 - **Screenshots**: set `TOLOO_E2E_ARTIFACTS=/path` to capture `inbox.png` and
   `chat.png` from the E2E run for visual review.
 - **Reduced motion**: the E2E toggles the appearance setting and asserts the
@@ -111,8 +116,8 @@ contract.
 
 ## What is not automated yet
 
-- Pixel-diff baselines per platform/theme. The screenshots are review
-  artifacts, not pass/fail gates.
+- Pixel baselines for the native client and every theme/background matrix.
+  The web fixture currently gates the default inbox and emoji scenes.
 - Real Android IME animation frames and OEM keyboard transitions. Emulator
   coverage verifies layout and focus, not vendor animation quirks.
 - GPU-driven frame pacing and 60 fps guarantees on low-end hardware.

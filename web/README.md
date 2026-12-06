@@ -103,6 +103,20 @@ The test relay uses `ws://` on an HTTP page, so E2E requires the insecure CSP
 build. Core CI runs this flow first, then rebuilds the secure bundle for the
 uploaded artifact.
 
+## Visual regression
+
+`npm run test:visual` captures the deterministic gallery fixture at
+1200×800 and compares it with `e2e/baselines/`. Build the fixture first:
+
+```sh
+TOLOO_GALLERY=1 npm run build:visual
+npm run test:visual
+```
+
+If a baseline is missing the script writes one and exits successfully; review
+and commit `e2e/baselines/*.png`. CI fails when more than 0.15% of pixels
+change and uploads the current capture plus a highlighted diff.
+
 ## Current scope and limitations
 
 - Identity and room private keys are encrypted in IndexedDB with a random
