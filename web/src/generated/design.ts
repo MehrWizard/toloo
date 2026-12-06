@@ -98,4 +98,53 @@ export const SETTINGS_SECTIONS = [
         "tab": "security"
     }
 ] as const;
+export const THEMES = [
+    {
+        "id": "ember",
+        "title": "Ember"
+    },
+    {
+        "id": "midnight",
+        "title": "Midnight"
+    },
+    {
+        "id": "daylight",
+        "title": "Daylight"
+    }
+] as const;
+export const CHAT_PATTERNS = [
+    {
+        "id": "none",
+        "title": "Plain"
+    },
+    {
+        "id": "dots",
+        "title": "Dots"
+    },
+    {
+        "id": "grid",
+        "title": "Grid"
+    },
+    {
+        "id": "waves",
+        "title": "Waves"
+    }
+] as const;
+export const SIDEBAR_TABS = [
+    {
+        "id": "messages",
+        "title": "Messages"
+    },
+    {
+        "id": "mini-apps",
+        "title": "Mini Apps"
+    }
+] as const;
+export const MOTION = {
+    "fast": 120,
+    "base": 180,
+    "slow": 260,
+    "easing": "cubic-bezier(0.2, 0, 0, 1)"
+} as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
+export type ThemeId = (typeof THEMES)[number]["id"];

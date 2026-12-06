@@ -18,6 +18,8 @@ export component ChatPane inherits Rectangle {
     in property <bool> room-has-key: false;
     in property <bool> dm-mode: false;
     in property <bool> rtl: false;
+    in property <string> chat-pattern: "none";
+    in property <bool> animations: true;
     in-out property <string> message-input: "";
     in-out property <bool> emoji-open: false;
     in-out property <int> focus-request: 0;
@@ -55,8 +57,8 @@ export component ChatPane inherits Rectangle {
     private property <length> menu-x: 0px;
     private property <length> menu-y: 0px;
     private property <length> menu-width: 224px;
-    private property <length> menu-height: root.dm-mode ? 46px
-        : root.menu-mine ? 333px : 256px;
+    private property <length> menu-height: root.dm-mode ? 54px
+        : root.menu-mine ? 356px : 274px;
     private property <length> room-menu-x: 0px;
     private property <length> room-menu-y: 0px;
     private property <length> room-menu-width: 224px;
@@ -191,6 +193,31 @@ export component ChatPane inherits Rectangle {
 
     background: Theme.bg;
     height: 100%;
+
+    if root.chat-pattern == "dots" : Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("../../assets/patterns/dots.svg");
+        image-fit: fill;
+        colorize: Theme.muted;
+        opacity: 0.28;
+    }
+    if root.chat-pattern == "grid" : Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("../../assets/patterns/grid.svg");
+        image-fit: fill;
+        colorize: Theme.muted;
+        opacity: 0.22;
+    }
+    if root.chat-pattern == "waves" : Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("../../assets/patterns/waves.svg");
+        image-fit: fill;
+        colorize: Theme.muted;
+        opacity: 0.26;
+    }
 
     VerticalLayout {
         spacing: 0px;
@@ -716,7 +743,7 @@ export component ChatPane inherits Rectangle {
         Rectangle {
             width: 100%;
             height: 100%;
-            border-radius: Theme.radius-sm;
+            border-radius: Theme.radius;
             border-width: 1px;
             border-color: Theme.border-strong;
             background: Theme.surface;
@@ -725,20 +752,20 @@ export component ChatPane inherits Rectangle {
             drop-shadow-offset-y: 6px;
 
             VerticalLayout {
-                padding: 4px;
+                padding: 5px;
                 spacing: 2px;
 
                 if !root.dm-mode : HorizontalLayout {
-                    height: 38px;
+                    height: 40px;
                     spacing: 2px;
                     for emoji in root.quick-reactions : Rectangle {
                         width: 38px;
-                        height: 36px;
+                        height: 38px;
                         border-radius: Theme.radius-sm;
                         background: emoji-touch.pressed ? Theme.surface-2 : transparent;
                         Text {
                             text: emoji;
-                            font-size: 19px;
+                            font-size: 20px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                             width: 100%;
@@ -753,15 +780,16 @@ export component ChatPane inherits Rectangle {
                     }
                     Rectangle { horizontal-stretch: 1; min-width: 1px; }
                 }
+                if !root.dm-mode : DropdownSeparator {}
                 DropdownItem {
                     icon: @image-url("../../assets/icons/copy.svg");
-                    label: "Copy message text";
+                    label: "Copy text";
                     clicked => {
                         message-menu.close();
                         root.copy-text(root.menu-body);
                     }
                 }
-                if !root.dm-mode && root.menu-mine : DropdownItem {
+                if root.menu-mine : DropdownItem {
                     icon: @image-url("../../assets/icons/edit.svg");
                     label: "Edit message";
                     clicked => {
@@ -771,9 +799,19 @@ export component ChatPane inherits Rectangle {
                         input-field.focus-field();
                     }
                 }
+                if root.menu-mine : DropdownItem {
+                    icon: @image-url("../../assets/icons/trash.svg");
+                    label: "Delete message";
+                    tint: Theme.danger;
+                    clicked => {
+                        message-menu.close();
+                        root.delete-message(root.room-id-full, root.menu-eid);
+                    }
+                }
+                if !root.dm-mode : DropdownSeparator {}
                 if !root.dm-mode : DropdownItem {
                     icon: @image-url("../../assets/icons/flag.svg");
-                    label: "Flag as spam";
+                    label: "Report message";
                     tint: Theme.warn;
                     clicked => {
                         message-menu.close();
@@ -791,7 +829,7 @@ export component ChatPane inherits Rectangle {
                 }
                 if !root.dm-mode : DropdownItem {
                     icon: @image-url("../../assets/icons/check.svg");
-                    label: "Attest +";
+                    label: "Trust author";
                     tint: Theme.success;
                     clicked => {
                         message-menu.close();
@@ -800,21 +838,11 @@ export component ChatPane inherits Rectangle {
                 }
                 if !root.dm-mode : DropdownItem {
                     icon: @image-url("../../assets/icons/close.svg");
-                    label: "Attest −";
-                    tint: Theme.danger;
+                    label: "Distrust author";
+                    tint: Theme.text-2;
                     clicked => {
                         message-menu.close();
                         root.attest-node(root.menu-author-id, "negative");
-                    }
-                }
-                if !root.dm-mode && root.menu-mine : DropdownSeparator {}
-                if !root.dm-mode && root.menu-mine : DropdownItem {
-                    icon: @image-url("../../assets/icons/trash.svg");
-                    label: "Delete message";
-                    tint: Theme.danger;
-                    clicked => {
-                        message-menu.close();
-                        root.delete-message(root.room-id-full, root.menu-eid);
                     }
                 }
             }

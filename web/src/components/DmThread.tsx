@@ -10,6 +10,7 @@ import {
 } from "solid-js";
 import type { TolooClient } from "../lib/client";
 import { formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
+import { chatPattern } from "../lib/prefs";
 import { Avatar } from "./Avatar";
 import { EmojiPanel } from "./EmojiPanel";
 import {
@@ -190,7 +191,7 @@ export function DmThread(props: {
     });
 
     return (
-        <section class="chat">
+        <section class="chat" data-pattern={chatPattern()}>
             <header class="chat-head">
                 <button
                     type="button"

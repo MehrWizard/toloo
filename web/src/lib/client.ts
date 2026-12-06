@@ -6,7 +6,8 @@ import {
     parseEndpoint,
     type RelayEndpoint,
 } from "./transport";
-import { downloadBytes, downloadText, formatBytes } from "./ui";
+import { downloadBytes, downloadText, formatBytes, shortKey } from "./ui";
+import { notifyPreview, notifySender } from "./prefs";
 import { decryptVault, encryptVault } from "./vault";
 import * as protocol from "./wasm";
 import type {
@@ -1163,8 +1164,13 @@ export function createTolooClient() {
                     "Toloo";
                 for (const message of list) {
                     if (known.has(message.eid) || message.mine) continue;
-                    new Notification(`Toloo · ${roomName}`, {
-                        body: message.body.slice(0, 140),
+                    const title = notifySender()
+                        ? `Toloo · ${roomName} · ${shortKey(message.author, 8)}`
+                        : `Toloo · ${roomName}`;
+                    new Notification(title, {
+                        body: notifyPreview()
+                            ? message.body.slice(0, 140)
+                            : "New message",
                     });
                 }
             }

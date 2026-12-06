@@ -10,7 +10,24 @@ import { defaultEndpointScheme } from "../lib/transport";
 import { decryptIdentity, encryptIdentity } from "../lib/identity";
 import { copyText, downloadText, shortKey } from "../lib/ui";
 import * as protocol from "../lib/wasm";
-import { SETTINGS_SECTIONS, SETTINGS_TABS } from "../generated/design";
+import {
+    CHAT_PATTERNS,
+    SETTINGS_SECTIONS,
+    SETTINGS_TABS,
+    THEMES,
+} from "../generated/design";
+import {
+    chatPattern,
+    motion,
+    notifyPreview,
+    notifySender,
+    setChatPattern,
+    setMotion,
+    setNotifyPreview,
+    setNotifySender,
+    setTheme,
+    theme,
+} from "../lib/prefs";
 import { CopyIcon, TrashIcon } from "./Icons";
 import { Avatar } from "./Avatar";
 import { Modal } from "./Modal";
@@ -465,12 +482,82 @@ export function SettingsModal(props: {
                             ? "Notifications: on"
                             : "Notifications: off"}
                     </button>
+                    <Show when={notificationsEnabled()}>
+                        <div class="settings-stack">
+                            <button
+                                type="button"
+                                class="ghost-button wide"
+                                onClick={() =>
+                                    setNotifySender(!notifySender())
+                                }
+                            >
+                                {notifySender()
+                                    ? "Sender names: shown"
+                                    : "Sender names: hidden"}
+                            </button>
+                            <button
+                                type="button"
+                                class="ghost-button wide"
+                                onClick={() =>
+                                    setNotifyPreview(!notifyPreview())
+                                }
+                            >
+                                {notifyPreview()
+                                    ? "Message preview: shown"
+                                    : "Message preview: hidden"}
+                            </button>
+                            <p class="help">
+                                Hiding sender names or message previews keeps
+                                the notification to the room name only.
+                            </p>
+                        </div>
+                    </Show>
                 </section>
 
                 <section
                     class="settings-section"
                     classList={{ active: tab() === "appearance" }}
                 >
+                    <h3>Theme</h3>
+                    <div class="choice-row" role="radiogroup" aria-label="Theme">
+                        <For each={THEMES}>
+                            {(item) => (
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    class="choice-chip"
+                                    aria-checked={theme() === item.id}
+                                    classList={{ active: theme() === item.id }}
+                                    onClick={() => setTheme(item.id)}
+                                >
+                                    {item.title}
+                                </button>
+                            )}
+                        </For>
+                    </div>
+                    <h3>Chat background</h3>
+                    <div
+                        class="choice-row"
+                        role="radiogroup"
+                        aria-label="Chat background"
+                    >
+                        <For each={CHAT_PATTERNS}>
+                            {(item) => (
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    class="choice-chip"
+                                    aria-checked={chatPattern() === item.id}
+                                    classList={{
+                                        active: chatPattern() === item.id,
+                                    }}
+                                    onClick={() => setChatPattern(item.id)}
+                                >
+                                    {item.title}
+                                </button>
+                            )}
+                        </For>
+                    </div>
                     <h3>{sectionTitle("layout")}</h3>
                     <button
                         type="button"
@@ -481,6 +568,20 @@ export function SettingsModal(props: {
                             ? "Right-to-left: on"
                             : "Right-to-left: off"}
                     </button>
+                    <button
+                        type="button"
+                        class="ghost-button"
+                        onClick={() => setMotion(!motion())}
+                    >
+                        {motion()
+                            ? "Motion: full"
+                            : "Motion: reduced"}
+                    </button>
+                    <p class="help">
+                        Reduced motion removes view and panel transitions.
+                        The system setting is always respected on the web
+                        client.
+                    </p>
                 </section>
 
                 <section

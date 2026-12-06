@@ -40,6 +40,93 @@
             "accentInk": "#1a0d08"
         }
     },
+    "themes": [
+        {
+            "id": "ember",
+            "title": "Ember",
+            "common": {},
+            "native": {},
+            "web": {}
+        },
+        {
+            "id": "midnight",
+            "title": "Midnight",
+            "common": {
+                "bg": "#080a11",
+                "bgRaised": "#0d111a",
+                "surface": "#111624",
+                "surface2": "#171e30",
+                "surface3": "#1e273c",
+                "border": "#253049",
+                "borderStrong": "#354566",
+                "text": "#e9edf7",
+                "text2": "#9aa6bf",
+                "muted": "#65718c",
+                "success": "#4fc08d",
+                "warn": "#d99a3c",
+                "danger": "#e26060",
+                "bubbleMine": "#16233b",
+                "bubbleMineBorder": "#2a3d63"
+            },
+            "native": {
+                "accent": "#4c8dff",
+                "accentStrong": "#3a74dd",
+                "accentInk": "#06101f"
+            },
+            "web": {
+                "accent": "#5b95ff",
+                "accentStrong": "#3f78e6",
+                "accentInk": "#06101f"
+            }
+        },
+        {
+            "id": "daylight",
+            "title": "Daylight",
+            "common": {
+                "bg": "#f6f1ec",
+                "bgRaised": "#fffdfa",
+                "surface": "#fffdfa",
+                "surface2": "#f1e9e2",
+                "surface3": "#e8ddd4",
+                "border": "#ddd0c6",
+                "borderStrong": "#c9b8ac",
+                "text": "#241a16",
+                "text2": "#6b574f",
+                "muted": "#97837a",
+                "success": "#2f8f5f",
+                "warn": "#b4761f",
+                "danger": "#c24747",
+                "bubbleMine": "#ffe9dd",
+                "bubbleMineBorder": "#f4c8b4"
+            },
+            "native": {
+                "accent": "#e24a22",
+                "accentStrong": "#c23a16",
+                "accentInk": "#fff7f2"
+            },
+            "web": {
+                "accent": "#ef5327",
+                "accentStrong": "#cd3f19",
+                "accentInk": "#fff7f2"
+            }
+        }
+    ],
+    "motion": {
+        "fast": 120,
+        "base": 180,
+        "slow": 260,
+        "easing": "cubic-bezier(0.2, 0, 0, 1)"
+    },
+    "chatPatterns": [
+        { "id": "none", "title": "Plain" },
+        { "id": "dots", "title": "Dots" },
+        { "id": "grid", "title": "Grid" },
+        { "id": "waves", "title": "Waves" }
+    ],
+    "sidebarTabs": [
+        { "id": "messages", "title": "Messages" },
+        { "id": "mini-apps", "title": "Mini Apps" }
+    ],
     "radii": {
         "radius": 12,
         "radiusSmall": 7

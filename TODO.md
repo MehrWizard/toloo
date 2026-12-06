@@ -4,6 +4,31 @@ The original spec-gap tracker (Feb 2026) is retired; all Relay-conformance
 gaps it tracked were implemented or consciously removed. History lives in
 git. Current remaining work, in priority order:
 
+## 0.2.0 UI foundation
+
+- [x] Shared appearance tokens: three themes (Ember, Midnight, Daylight),
+      four chat backgrounds (Plain, Dots, Grid, Waves), and motion durations
+      in `assets/contract.json`; native `Theme.apply` switches palettes at
+      runtime and web switches `data-theme`.
+- [x] Inbox shell: `Messages` / `Mini Apps` tabs above search, one unified
+      room + DM list sorted by recency, the `DIRECT MESSAGES` bar removed,
+      and a single bottom-right compose FAB replacing both header `+`
+      buttons. Import moved into the FAB menu.
+- [x] Message actions: quick-reaction row, Copy, Edit/Delete for own
+      messages, Report, Block, Trust, and Distrust, replacing protocol
+      jargon and the flat menu.
+- [x] Appearance settings: theme, chat background, RTL, and motion controls.
+- [x] Notification privacy: sender-name and message-preview toggles on both
+      clients, applied to the real notification payload.
+- [x] Motion: web view/modal/menu/row entrances and a native motion setting;
+      both clients honor reduced motion.
+- [x] UI guidelines and references in `docs/UI_GUIDELINES.md`.
+- [x] Expanded parity tests (tabs, themes, patterns, motion, icon
+      safety), browser E2E for the inbox shell/appearance/message menu, and
+      optional E2E screenshots via `TOLOO_E2E_ARTIFACTS`.
+- [ ] Pixel-diff baselines per platform/theme, and real-device motion/IME
+      frame checks. Screenshots are review artifacts, not gates yet.
+
 ## Documentation & repository hygiene
 
 - [x] Move the normative specification into `specs/`, including the pending

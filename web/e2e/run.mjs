@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ const ALICE_TEXT = "Hello from Alice";
 const BOB_TEXT = "Hello from Bob";
 const DM_TEXT = "Hello over the encrypted DM";
 const SYNC_BUTTON = '[aria-label="Sync room"]';
+const ARTIFACTS = process.env.TOLOO_E2E_ARTIFACTS;
 const SYNC_IDLE = `(() => {
     const button = document.querySelector(${JSON.stringify(SYNC_BUTTON)});
     return button && !button.disabled && !button.classList.contains("spinning");
@@ -60,7 +61,7 @@ async function setupClient(page, relayUrl) {
 }
 
 async function openCompose(page, item) {
-    await page.click('[aria-label="New message, room, or join"]');
+    await page.click('[aria-label="Start something new"]');
     await page.wait(`!!document.querySelector(".dropdown")`, "compose menu");
     await page.clickText(".dropdown-item", item);
 }
@@ -283,6 +284,102 @@ async function main() {
             );
         }
 
+        console.log("e2e: inbox shell, appearance, and motion");
+        const shell = await alice.page.evaluate(`(() => {
+            const tabs = [...document.querySelectorAll(".sidebar-tabs button")].map((node) => node.textContent.trim());
+            return {
+                tabs,
+                hasDmHeading: [...document.querySelectorAll(".sidebar *")].some((node) => node.children.length === 0 && node.textContent.trim() === "Direct messages"),
+                hasFab: !!document.querySelector('[aria-label="Start something new"]'),
+                hasHeaderCompose: !!document.querySelector('.sidebar-head [aria-label="New message, room, or join"]'),
+            };
+        })()`);
+        if (shell.tabs.join("|") !== "Messages|Mini Apps") {
+            throw new Error(`unexpected sidebar tabs: ${shell.tabs.join("|")}`);
+        }
+        if (shell.hasDmHeading) throw new Error("legacy Direct messages heading is still rendered");
+        if (!shell.hasFab) throw new Error("missing compose FAB");
+        if (shell.hasHeaderCompose) throw new Error("legacy header compose button is still rendered");
+        const layout = await alice.page.evaluate(`(() => {
+            const fab = document.querySelector(".sidebar-fab")?.getBoundingClientRect();
+            const sidebar = document.querySelector(".sidebar")?.getBoundingClientRect();
+            const composer = document.querySelector(".composer")?.getBoundingClientRect();
+            return {
+                fabInside: !!fab && !!sidebar && fab.right <= sidebar.right + 1 && fab.bottom <= sidebar.bottom + 1,
+                noHorizontalOverflow: document.documentElement.scrollWidth <= window.innerWidth + 1,
+                composerVisible: !composer || (composer.bottom <= window.innerHeight + 1 && composer.top > 0),
+            };
+        })()`);
+        if (!layout.fabInside) throw new Error("compose FAB is outside the sidebar");
+        if (!layout.noHorizontalOverflow) throw new Error("the app overflows horizontally");
+        if (!layout.composerVisible) throw new Error("the composer is clipped by the viewport");
+        if (ARTIFACTS) {
+            mkdirSync(ARTIFACTS, { recursive: true });
+            await alice.page.screenshot(path.join(ARTIFACTS, "inbox.png"));
+        }
+
+        await alice.page.click('[aria-label="Start something new"]');
+        await alice.page.wait(`!!document.querySelector(".dropdown")`, "compose menu");
+        const composeLabels = await alice.page.evaluate(
+            `[...document.querySelectorAll(".dropdown-item span")].map((node) => node.textContent)`,
+        );
+        for (const label of ["New message", "New room", "Join room", "Import room key"]) {
+            if (!composeLabels.includes(label)) {
+                throw new Error(`compose menu is missing ${label}`);
+            }
+        }
+        await alice.page.evaluate(
+            `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`,
+        );
+        await alice.page.wait(`!document.querySelector(".dropdown")`, "compose menu closed");
+
+        await alice.page.click('[aria-label="Identity and settings"]');
+        await alice.page.clickText(".settings-tabs button", "Appearance");
+        await alice.page.clickText(".choice-chip", "Midnight");
+        await alice.page.wait(
+            `document.documentElement.dataset.theme === "midnight"`,
+            "midnight theme",
+        );
+        await alice.page.clickText(".choice-chip", "Waves");
+        await alice.page.wait(
+            `document.querySelector(".chat")?.dataset.pattern === "waves"`,
+            "waves chat background",
+        );
+        await alice.page.clickText(".ghost-button", "Motion: full");
+        await alice.page.wait(
+            `document.documentElement.dataset.motion === "reduced"`,
+            "reduced motion",
+        );
+        await alice.page.clickText(".ghost-button", "Motion: reduced");
+        await alice.page.click('.modal-panel [aria-label="Close"]');
+        await alice.page.wait(`!document.querySelector(".modal-panel")`, "appearance closed");
+
+        const messageMenu = await alice.page.evaluate(`(() => {
+            const button = document.querySelector(".message-more");
+            if (!button) return null;
+            button.click();
+            return true;
+        })()`);
+        if (!messageMenu) throw new Error("missing message actions button");
+        await alice.page.wait(`!!document.querySelector(".dropdown")`, "message menu");
+        const menu = await alice.page.evaluate(`({
+            reactions: document.querySelectorAll(".dropdown-reaction").length,
+            labels: [...document.querySelectorAll(".dropdown-item span")].map((node) => node.textContent),
+        })`);
+        if (menu.reactions !== 5) throw new Error("quick reactions are missing from the message menu");
+        for (const label of ["Copy text", "Report message", "Trust author"]) {
+            if (!menu.labels.includes(label)) {
+                throw new Error(`message menu is missing ${label}`);
+            }
+        }
+        if (menu.labels.includes("Attest +")) {
+            throw new Error("legacy attest label is still present");
+        }
+        await alice.page.evaluate(
+            `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`,
+        );
+        await alice.page.wait(`!document.querySelector(".dropdown")`, "message menu closed");
+
         console.log("e2e: emoji picker and composer focus");
         await alice.page.click('[aria-label="Emoji"]');
         await alice.page.wait(
@@ -315,6 +412,10 @@ async function main() {
             `document.querySelectorAll(".day-separator").length`,
         );
         if (daySeparators < 1) throw new Error("missing day separator");
+
+        if (ARTIFACTS) {
+            await alice.page.screenshot(path.join(ARTIFACTS, "chat.png"));
+        }
 
         console.log("e2e: scroll position and new-message pill");
         await alice.page.cdp.send("Emulation.setDeviceMetricsOverride", {

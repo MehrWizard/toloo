@@ -13,17 +13,41 @@ export global SettingsCopy {
     out property <string> device: "This device";
 }
 
-export struct SettingsTabRow {
+export struct ChoiceRow {
     id: string,
     title: string,
 }
 
 export global SettingsTabsCopy {
-    out property <[SettingsTabRow]> tabs: [
+    out property <[ChoiceRow]> tabs: [
         { id: "identity", title: "Identity" },
         { id: "appearance", title: "Appearance" },
         { id: "notifications", title: "Notifications" },
         { id: "security", title: "Security" },
         { id: "relays", title: "Relays" },
+    ];
+}
+
+export global SidebarTabsCopy {
+    out property <[ChoiceRow]> tabs: [
+        { id: "messages", title: "Messages" },
+        { id: "mini-apps", title: "Mini Apps" },
+    ];
+}
+
+export global ThemesCopy {
+    out property <[ChoiceRow]> items: [
+        { id: "ember", title: "Ember" },
+        { id: "midnight", title: "Midnight" },
+        { id: "daylight", title: "Daylight" },
+    ];
+}
+
+export global ChatPatternsCopy {
+    out property <[ChoiceRow]> items: [
+        { id: "none", title: "Plain" },
+        { id: "dots", title: "Dots" },
+        { id: "grid", title: "Grid" },
+        { id: "waves", title: "Waves" },
     ];
 }

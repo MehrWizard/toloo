@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="72" viewBox="0 0 120 72">
+  <defs>
+    <pattern id="waves" width="60" height="36" patternUnits="userSpaceOnUse">
+      <path d="M0 26c10-10 20-10 30 0s20 10 30 0" fill="none" stroke="#ffffff" stroke-width="0.8"/>
+      <path d="M0 8c10-10 20-10 30 0s20 10 30 0" fill="none" stroke="#ffffff" stroke-width="0.5" opacity="0.65"/>
+    </pattern>
+  </defs>
+  <rect width="120" height="72" fill="url(#waves)"/>
+</svg>

@@ -222,6 +222,11 @@ pub enum Command {
     UnblockNode(String),
     SetRtl(bool),
     SetNotifications(bool),
+    SetNotifySender(bool),
+    SetNotifyPreview(bool),
+    SetTheme(String),
+    SetChatPattern(String),
+    SetAnimations(bool),
     SetSearch(String),
     StartHost {
         port: u16,
@@ -276,6 +281,11 @@ pub struct Snapshot {
     pub members_label: String,
     pub rtl: bool,
     pub notifications_enabled: bool,
+    pub notify_sender: bool,
+    pub notify_preview: bool,
+    pub theme: String,
+    pub chat_pattern: String,
+    pub animations: bool,
     pub warming: bool,
     pub export_text: String,
     pub export_kind: String,
@@ -320,6 +330,7 @@ pub struct DmRowView {
     pub initial: String,
     pub preview: String,
     pub time_label: String,
+    pub latest_ts: u64,
     pub unread: i32,
     pub selected: bool,
 }
@@ -333,6 +344,7 @@ pub struct RoomView {
     pub has_key: bool,
     pub preview: String,
     pub time_label: String,
+    pub latest_ts: u64,
     pub unread: i32,
     pub member_count: i32,
 }
@@ -470,6 +482,7 @@ struct CachedRoomSummary {
     version: u64,
     preview: String,
     time_label: String,
+    latest_ts: u64,
     unread: i32,
 }
 
@@ -532,6 +545,11 @@ impl Default for Snapshot {
             members_label: String::new(),
             rtl: false,
             notifications_enabled: false,
+            notify_sender: true,
+            notify_preview: true,
+            theme: default_theme(),
+            chat_pattern: default_chat_pattern(),
+            animations: true,
             warming: false,
             export_text: String::new(),
             export_kind: String::new(),
@@ -609,7 +627,19 @@ fn decrypt_config_vault(path: &Path, passphrase: &str) -> Result<Config> {
     serde_json::from_slice(&plaintext).context("Local vault is corrupted")
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+fn default_theme() -> String {
+    "ember".to_owned()
+}
+
+fn default_chat_pattern() -> String {
+    "dots".to_owned()
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct Config {
     identity: Option<LocalNode>,
     relays: Vec<String>,
@@ -621,6 +651,16 @@ struct Config {
     rtl: bool,
     #[serde(default)]
     notifications: bool,
+    #[serde(default = "default_true")]
+    notify_sender: bool,
+    #[serde(default = "default_true")]
+    notify_preview: bool,
+    #[serde(default = "default_theme")]
+    theme: String,
+    #[serde(default = "default_chat_pattern")]
+    chat_pattern: String,
+    #[serde(default = "default_true")]
+    animations: bool,
     #[serde(default)]
     read_marks: HashMap<String, u64>,
     #[serde(default)]
@@ -652,6 +692,29 @@ struct RoomConfig {
     name: String,
     room_identity: Option<LocalRoom>,
     room_create: Option<Envelope>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            identity: None,
+            relays: Vec::new(),
+            socks5: None,
+            rooms: Vec::new(),
+            active: None,
+            rtl: false,
+            notifications: false,
+            notify_sender: true,
+            notify_preview: true,
+            theme: default_theme(),
+            chat_pattern: default_chat_pattern(),
+            animations: true,
+            read_marks: HashMap::new(),
+            dm_contacts: Vec::new(),
+            dm_read_marks: HashMap::new(),
+            host: None,
+        }
+    }
 }
 
 impl Config {
@@ -736,6 +799,7 @@ fn config_snapshot(
             has_key: room.room_identity.is_some(),
             preview: String::new(),
             time_label: String::new(),
+            latest_ts: 0,
             unread: 0,
             member_count: 0,
         })
@@ -779,6 +843,11 @@ fn config_snapshot(
         members_label: String::new(),
         rtl: config.rtl,
         notifications_enabled: config.notifications,
+        notify_sender: config.notify_sender,
+        notify_preview: config.notify_preview,
+        theme: config.theme.clone(),
+        chat_pattern: config.chat_pattern.clone(),
+        animations: config.animations,
         warming: true,
         export_text: String::new(),
         export_kind: String::new(),
@@ -1149,6 +1218,7 @@ impl Engine {
             version,
             preview,
             time_label,
+            latest_ts,
             unread: unread_ids.len() as i32,
         }
     }
@@ -1497,6 +1567,11 @@ impl Engine {
             Command::UnblockNode(node_pub) => self.unblock_node(&node_pub),
             Command::SetRtl(enabled) => self.set_rtl(enabled),
             Command::SetNotifications(enabled) => self.set_notifications(enabled),
+            Command::SetNotifySender(enabled) => self.set_notify_sender(enabled),
+            Command::SetNotifyPreview(enabled) => self.set_notify_preview(enabled),
+            Command::SetTheme(theme) => self.set_theme(&theme),
+            Command::SetChatPattern(pattern) => self.set_chat_pattern(&pattern),
+            Command::SetAnimations(enabled) => self.set_animations(enabled),
             Command::SetSearch(query) => {
                 self.search = query.trim().to_lowercase();
                 Ok(())
@@ -2340,6 +2415,67 @@ impl Engine {
             "Notifications enabled".to_owned()
         } else {
             "Notifications disabled".to_owned()
+        };
+        Ok(())
+    }
+
+    fn set_notify_sender(&mut self, enabled: bool) -> Result<()> {
+        self.config.notify_sender = enabled;
+        self.save_config()?;
+        self.status = if enabled {
+            "Notification sender names shown".to_owned()
+        } else {
+            "Notification sender names hidden".to_owned()
+        };
+        Ok(())
+    }
+
+    fn set_notify_preview(&mut self, enabled: bool) -> Result<()> {
+        self.config.notify_preview = enabled;
+        self.save_config()?;
+        self.status = if enabled {
+            "Notification previews shown".to_owned()
+        } else {
+            "Notification previews hidden".to_owned()
+        };
+        Ok(())
+    }
+
+    fn set_theme(&mut self, theme: &str) -> Result<()> {
+        let theme = theme.trim();
+        let theme = if theme.is_empty() { default_theme() } else { theme.to_owned() };
+        if !matches!(theme.as_str(), "ember" | "midnight" | "daylight") {
+            bail!("Unknown theme: {theme}");
+        }
+        self.config.theme = theme;
+        self.save_config()?;
+        self.status = format!("Theme set to {}", self.config.theme);
+        Ok(())
+    }
+
+    fn set_chat_pattern(&mut self, pattern: &str) -> Result<()> {
+        let pattern = pattern.trim();
+        let pattern = if pattern.is_empty() {
+            default_chat_pattern()
+        } else {
+            pattern.to_owned()
+        };
+        if !matches!(pattern.as_str(), "none" | "dots" | "grid" | "waves") {
+            bail!("Unknown chat background: {pattern}");
+        }
+        self.config.chat_pattern = pattern;
+        self.save_config()?;
+        self.status = format!("Chat background set to {}", self.config.chat_pattern);
+        Ok(())
+    }
+
+    fn set_animations(&mut self, enabled: bool) -> Result<()> {
+        self.config.animations = enabled;
+        self.save_config()?;
+        self.status = if enabled {
+            "Motion enabled".to_owned()
+        } else {
+            "Motion reduced".to_owned()
         };
         Ok(())
     }
@@ -3918,6 +4054,7 @@ impl Engine {
                     has_key: room.room_identity.is_some(),
                     preview: summary.preview,
                     time_label: summary.time_label,
+                    latest_ts: summary.latest_ts,
                     unread: if is_active { 0 } else { summary.unread },
                     member_count: 0,
                 }
@@ -3941,6 +4078,7 @@ impl Engine {
                     time_label: thread
                         .map(|thread| thread.time_label.clone())
                         .unwrap_or_default(),
+                    latest_ts: thread.map(|thread| thread.latest_ts).unwrap_or(0),
                     unread: if selected {
                         0
                     } else {
@@ -4088,6 +4226,11 @@ impl Engine {
             members_label,
             rtl: self.config.rtl,
             notifications_enabled: self.config.notifications,
+            notify_sender: self.config.notify_sender,
+            notify_preview: self.config.notify_preview,
+            theme: self.config.theme.clone(),
+            chat_pattern: self.config.chat_pattern.clone(),
+            animations: self.config.animations,
             warming: false,
             export_text: self.export_text.clone(),
             export_kind: self.export_kind.clone(),

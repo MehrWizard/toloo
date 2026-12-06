@@ -11,6 +11,7 @@ import {
 import type { Message, TolooClient } from "../lib/client";
 import type { RoomRecord } from "../lib/db";
 import { copyText, formatDay, formatTime, sameDay, shortKey } from "../lib/ui";
+import { chatPattern } from "../lib/prefs";
 import { Avatar } from "./Avatar";
 import { DropdownMenu, menuPosition, type DropdownEntry } from "./Dropdown";
 import { EmojiPanel } from "./EmojiPanel";
@@ -220,18 +221,19 @@ export function Chat(props: {
     ): DropdownEntry[] {
         const entries: DropdownEntry[] = [
             {
-                label: "Add reaction",
-                icon: <EmojiIcon />,
-                onSelect: () =>
-                    setReactionMenu({ message, x: position.x, y: position.y }),
-            },
-            {
-                label: "Copy message text",
+                label: "Copy text",
                 icon: <CopyIcon />,
                 onSelect: () => void copyMessage(message),
             },
             {
-                label: "Flag as spam",
+                label: "More reactions…",
+                icon: <EmojiIcon />,
+                onSelect: () =>
+                    setReactionMenu({ message, x: position.x, y: position.y }),
+            },
+            { separator: true },
+            {
+                label: "Report message",
                 icon: <FlagIcon />,
                 warn: true,
                 onSelect: () =>
@@ -245,7 +247,7 @@ export function Chat(props: {
                     run(() => props.client.blockAuthor(message.author)),
             },
             {
-                label: "Attest +",
+                label: "Trust author",
                 icon: <CheckIcon />,
                 success: true,
                 onSelect: () =>
@@ -257,9 +259,8 @@ export function Chat(props: {
                     ),
             },
             {
-                label: "Attest −",
+                label: "Distrust author",
                 icon: <CloseIcon />,
-                danger: true,
                 onSelect: () =>
                     run(() =>
                         props.client.attestAuthor(
@@ -298,6 +299,8 @@ export function Chat(props: {
         }
         return entries;
     }
+
+    const quickReactions = ["👍", "❤️", "😂", "🎉", "🔥"];
 
     function toggleSelected(eid: string): void {
         setSelected((current) =>
@@ -650,7 +653,7 @@ export function Chat(props: {
     }
 
     return (
-        <section class="chat">
+        <section class="chat" data-pattern={chatPattern()}>
             <header class="chat-head">
                 <button
                     type="button"
@@ -1181,6 +1184,16 @@ export function Chat(props: {
                         x={state().x}
                         y={state().y}
                         entries={messageEntries(state().message, state())}
+                        reactions={quickReactions.map((emoji) => ({
+                            emoji,
+                            disabled: state().message.reactions.some(
+                                (reaction) =>
+                                    reaction.emoji === emoji &&
+                                    reaction.mine,
+                            ),
+                            onSelect: () =>
+                                reactTo(state().message, emoji),
+                        }))}
                         onClose={() => setMessageMenu(null)}
                     />
                 )}

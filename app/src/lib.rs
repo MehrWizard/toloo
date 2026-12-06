@@ -248,7 +248,14 @@ fn notify_content_snapshot() {
 
 static NOTIFIED_ROOMS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
-fn maybe_notify(room_id: &str, room_name: &str, messages: &[engine::MessageView], enabled: bool) {
+fn maybe_notify(
+    room_id: &str,
+    room_name: &str,
+    messages: &[engine::MessageView],
+    enabled: bool,
+    show_sender: bool,
+    show_preview: bool,
+) {
     if !enabled || room_id.is_empty() {
         return;
     }
@@ -261,7 +268,17 @@ fn maybe_notify(room_id: &str, room_name: &str, messages: &[engine::MessageView]
     let seen = guard.get_or_insert_with(HashMap::new);
     if let Some(previous) = seen.get(room_id) {
         if previous != &latest.eid {
-            platform::notify_message(&format!("Toloo · {room_name}"), &latest.body);
+            let title = if show_sender {
+                format!("Toloo · {room_name} · {}", latest.author)
+            } else {
+                format!("Toloo · {room_name}")
+            };
+            let body = if show_preview {
+                latest.body.clone()
+            } else {
+                "New message".to_owned()
+            };
+            platform::notify_message(&title, &body);
         }
     }
     seen.insert(room_id.to_owned(), latest.eid.clone());
@@ -475,6 +492,8 @@ fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapsho
         &notify_room_name,
         &snapshot.messages,
         snapshot.notifications_enabled,
+        snapshot.notify_sender,
+        snapshot.notify_preview,
     );
     ui.set_has_identity(snapshot.has_identity);
     ui.set_vault_auto(snapshot.vault_auto);
@@ -511,6 +530,11 @@ fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapsho
     }
     ui.set_rtl(snapshot.rtl);
     ui.set_notifications_enabled(snapshot.notifications_enabled);
+    ui.set_notify_sender(snapshot.notify_sender);
+    ui.set_notify_preview(snapshot.notify_preview);
+    ui.set_theme(snapshot.theme.into());
+    ui.set_chat_pattern(snapshot.chat_pattern.into());
+    ui.set_animations(snapshot.animations);
     ui.set_host_running(snapshot.host_running);
     ui.set_host_auto_start(snapshot.host_auto_start);
     ui.set_host_address(snapshot.host_address.into());
@@ -550,13 +574,15 @@ fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapsho
         row.node_id.to_string()
     });
 
-    let rooms: Vec<RoomRow> = snapshot
+    let mut chat_rows: Vec<RoomRow> = snapshot
         .rooms
         .into_iter()
         .map(|room| {
             let (avatar_path, avatar_palette) = state.avatar(&room.room_id);
             RoomRow {
                 room_id: room.room_id.into(),
+                peer_id: "".into(),
+                kind: "room".into(),
                 display_name: room.display_name.into(),
                 initial: room.initial.into(),
                 avatar_path: avatar_path.into(),
@@ -565,18 +591,34 @@ fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapsho
                 has_key: room.has_key,
                 preview: room.preview.into(),
                 time_label: room.time_label.into(),
+                timestamp: room.latest_ts as f32,
                 unread: room.unread,
                 member_count: room.member_count,
             }
         })
         .collect();
-    reconcile(&state.rooms, rooms, false, |row| row.room_id.to_string());
 
     let dm_rows: Vec<DmRow> = snapshot
         .dm_rows
         .into_iter()
         .map(|dm| {
             let (avatar_path, avatar_palette) = state.avatar(&dm.peer_id);
+            chat_rows.push(RoomRow {
+                room_id: dm.peer_id.clone().into(),
+                peer_id: dm.peer_id.clone().into(),
+                kind: "dm".into(),
+                display_name: dm.display_name.clone().into(),
+                initial: dm.initial.clone().into(),
+                avatar_path: avatar_path.clone().into(),
+                avatar_palette,
+                selected: dm.selected,
+                has_key: false,
+                preview: dm.preview.clone().into(),
+                time_label: dm.time_label.clone().into(),
+                timestamp: dm.latest_ts as f32,
+                unread: dm.unread,
+                member_count: 0,
+            });
             DmRow {
                 peer_id: dm.peer_id.into(),
                 display_name: dm.display_name.into(),
@@ -590,6 +632,15 @@ fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapsho
             }
         })
         .collect();
+    chat_rows.sort_by(|a, b| {
+        b.timestamp
+            .partial_cmp(&a.timestamp)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.display_name.as_str().cmp(b.display_name.as_str()))
+    });
+    reconcile(&state.rooms, chat_rows, false, |row| {
+        format!("{}:{}", row.kind, row.room_id)
+    });
     reconcile(&state.dm_rows, dm_rows, false, |row| {
         row.peer_id.to_string()
     });
@@ -1027,6 +1078,26 @@ fn run_ui(
     let tx = command_tx.clone();
     ui.on_set_rtl(move |enabled| {
         let _ = tx.send(engine::Command::SetRtl(enabled));
+    });
+    let tx = command_tx.clone();
+    ui.on_set_notify_sender(move |enabled| {
+        let _ = tx.send(engine::Command::SetNotifySender(enabled));
+    });
+    let tx = command_tx.clone();
+    ui.on_set_notify_preview(move |enabled| {
+        let _ = tx.send(engine::Command::SetNotifyPreview(enabled));
+    });
+    let tx = command_tx.clone();
+    ui.on_set_theme(move |theme| {
+        let _ = tx.send(engine::Command::SetTheme(theme.to_string()));
+    });
+    let tx = command_tx.clone();
+    ui.on_set_chat_pattern(move |pattern| {
+        let _ = tx.send(engine::Command::SetChatPattern(pattern.to_string()));
+    });
+    let tx = command_tx.clone();
+    ui.on_set_animations(move |enabled| {
+        let _ = tx.send(engine::Command::SetAnimations(enabled));
     });
 
     let status_weak = ui.as_weak();

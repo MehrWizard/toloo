@@ -1,6 +1,6 @@
 [package]
 name = "toloo-wasm"
-version = "0.1.18"
+version = "0.2.0"
 edition = "2021"
 description = "Toloo Protocol v0.2 — WebAssembly bindings for the portable core"
 

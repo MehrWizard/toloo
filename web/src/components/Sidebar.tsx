@@ -2,22 +2,50 @@ import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import type { TolooClient } from "../lib/client";
 import type { RoomRecord } from "../lib/db";
 import { copyText, formatTime, shortKey } from "../lib/ui";
+import { SIDEBAR_TABS } from "../generated/design";
 import { Avatar } from "./Avatar";
-import { DropdownMenu, menuPosition, type DropdownEntry } from "./Dropdown";
+import {
+    DropdownMenu,
+    menuPosition,
+    menuPositionAbove,
+    type DropdownEntry,
+} from "./Dropdown";
 import {
     CopyIcon,
     EditIcon,
     ExportIcon,
     InboxIcon,
     LogoutIcon,
+    LogoIcon,
     MoreIcon,
     PlusIcon,
     RelayIcon,
+    SettingsIcon,
     ShareIcon,
     SyncIcon,
     TrashIcon,
     UserIcon,
 } from "./Icons";
+
+type InboxRow =
+    | {
+          kind: "room";
+          key: string;
+          name: string;
+          preview: string;
+          ts: number;
+          unread: number;
+          room: RoomRecord;
+      }
+    | {
+          kind: "dm";
+          key: string;
+          name: string;
+          preview: string;
+          ts: number;
+          unread: number;
+          peer: string;
+      };
 
 export function Sidebar(props: {
     client: TolooClient;
@@ -32,6 +60,9 @@ export function Sidebar(props: {
 }): JSX.Element {
     const identity = () => props.client.identity();
     const [query, setQuery] = createSignal("");
+    const [tab, setTab] = createSignal<(typeof SIDEBAR_TABS)[number]["id"]>(
+        SIDEBAR_TABS[0].id,
+    );
     const [menu, setMenu] = createSignal<{
         room: RoomRecord;
         x: number;
@@ -41,20 +72,67 @@ export function Sidebar(props: {
         x: number;
         y: number;
     } | null>(null);
-    const filteredRooms = createMemo(() => {
+
+    const inbox = createMemo<InboxRow[]>(() => {
+        const rows: InboxRow[] = props.client.rooms().map((room): InboxRow => {
+            const summary = props.client.roomSummaries()[room.pub];
+            return {
+                kind: "room",
+                key: `room:${room.pub}`,
+                name: room.name,
+                preview: summary?.preview ?? "",
+                ts: summary?.ts ?? 0,
+                unread: summary?.unread ?? 0,
+                room,
+            };
+        });
+        for (const dm of props.client.dmConversations()) {
+            rows.push({
+                kind: "dm",
+                key: `dm:${dm.sigPub}`,
+                name: dm.name,
+                preview: dm.preview || (dm.ts ? "" : "No messages yet"),
+                ts: dm.ts,
+                unread: dm.unread,
+                peer: dm.sigPub,
+            });
+        }
         const needle = query().trim().toLowerCase();
-        if (!needle) return props.client.rooms();
-        return props.client.rooms().filter(
-            (room) =>
-                room.name.toLowerCase().includes(needle) ||
-                room.pub.toLowerCase().includes(needle),
-        );
+        return rows
+            .filter(
+                (row) =>
+                    !needle ||
+                    row.name.toLowerCase().includes(needle) ||
+                    row.key.toLowerCase().includes(needle),
+            )
+            .sort(
+                (a, b) =>
+                    b.ts - a.ts || a.name.localeCompare(b.name),
+            );
     });
 
     function networkLabel(): string {
         const count = props.client.relays().length;
         if (count === 0) return "No relays";
         return count === 1 ? "1 relay" : `${count} relays`;
+    }
+
+    function isActive(row: InboxRow): boolean {
+        if (row.kind === "dm") return props.client.activeDm() === row.peer;
+        return (
+            !props.client.activeDm() &&
+            props.client.activePub() === row.room.pub
+        );
+    }
+
+    function openRow(row: InboxRow): void {
+        if (row.kind === "dm") {
+            void props.client
+                .selectDm(row.peer)
+                .then(() => props.onOpenChat());
+            return;
+        }
+        void props.client.selectRoom(row.room.pub).then(() => props.onOpenChat());
     }
 
     async function copyRoomKey(room: RoomRecord): Promise<void> {
@@ -132,6 +210,29 @@ export function Sidebar(props: {
         ];
     }
 
+    const composeEntries: DropdownEntry[] = [
+        {
+            label: "New message",
+            icon: <UserIcon />,
+            onSelect: () => props.onNewDm(),
+        },
+        {
+            label: "New room",
+            icon: <PlusIcon />,
+            onSelect: () => props.onNewRoom(),
+        },
+        {
+            label: "Join room",
+            icon: <InboxIcon />,
+            onSelect: () => props.onJoinRoom(),
+        },
+        {
+            label: "Import room key",
+            icon: <ExportIcon />,
+            onSelect: () => props.onImportRoom(),
+        },
+    ];
+
     return (
         <aside class="sidebar">
             <header class="sidebar-head">
@@ -146,197 +247,168 @@ export function Sidebar(props: {
                         size={36}
                         label="This device"
                     />
-                    <span class="sidebar-identity-name">
-                        {identity()
-                            ? shortKey(identity()!.sigPub, 8)
-                            : "No identity"}
+                    <span class="sidebar-identity">
+                        <span class="sidebar-identity-name">
+                            {identity()
+                                ? shortKey(identity()!.sigPub, 8)
+                                : "No identity"}
+                        </span>
+                        <span class="sidebar-identity-network">
+                            {networkLabel()}
+                        </span>
                     </span>
                 </button>
                 <span class="sidebar-spacer" />
                 <button
                     type="button"
                     class="icon-button"
-                    aria-label="Import"
-                    title="Import"
-                    onClick={props.onImportRoom}
+                    aria-label="Settings"
+                    title="Settings"
+                    onClick={props.onSettings}
                 >
-                    <InboxIcon />
-                </button>
-                <button
-                    type="button"
-                    class="icon-button compose-button"
-                    aria-label="New message, room, or join"
-                    aria-haspopup="menu"
-                    aria-expanded={composeMenu() !== null}
-                    title="Start something new"
-                    onClick={(event) => {
-                        const position = menuPosition(event.currentTarget);
-                        setComposeMenu(position);
-                    }}
-                >
-                    <PlusIcon />
+                    <SettingsIcon />
                 </button>
             </header>
 
-            <div class="sidebar-search">
-                <input
-                    type="search"
-                    placeholder="Search rooms…"
-                    aria-label="Search rooms"
-                    autocomplete="off"
-                    spellcheck={false}
-                    value={query()}
-                    onInput={(event) => setQuery(event.currentTarget.value)}
-                />
+            <div class="sidebar-tabs" role="tablist" aria-label="Sidebar sections">
+                <For each={SIDEBAR_TABS}>
+                    {(item) => (
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={tab() === item.id}
+                            classList={{ active: tab() === item.id }}
+                            onClick={() => setTab(item.id)}
+                        >
+                            {item.title}
+                        </button>
+                    )}
+                </For>
             </div>
 
-            <nav class="room-list" aria-label="Rooms">
-                <For
-                    each={filteredRooms()}
-                    fallback={
-                        <div class="room-list-empty">
-                            <p>
-                                No rooms yet.
-                                <br />
-                                Add a room with +.
-                            </p>
+            <Show
+                when={tab() === "messages"}
+                fallback={
+                    <div class="mini-apps" role="tabpanel" aria-label="Mini Apps">
+                        <div class="mini-apps-badge">
+                            <LogoIcon size={30} />
                         </div>
-                    }
-                >
-                    {(room) => {
-                        const summary = () =>
-                            props.client.roomSummaries()[room.pub];
-                        return (
+                        <h2>Mini Apps</h2>
+                        <p>
+                            Small local web apps and games will live here,
+                            with the same identity and relay permissions as
+                            chat.
+                        </p>
+                    </div>
+                }
+            >
+                <div class="sidebar-search">
+                    <input
+                        type="search"
+                        placeholder="Search chats…"
+                        aria-label="Search chats"
+                        autocomplete="off"
+                        spellcheck={false}
+                        value={query()}
+                        onInput={(event) =>
+                            setQuery(event.currentTarget.value)
+                        }
+                    />
+                </div>
+
+                <nav class="room-list" aria-label="Conversations">
+                    <For
+                        each={inbox()}
+                        fallback={
+                            <div class="room-list-empty">
+                                <strong>No conversations yet</strong>
+                                <p>
+                                    Tap + to start a message, create a room,
+                                    or join one.
+                                </p>
+                            </div>
+                        }
+                    >
+                        {(row) => (
                             <div
                                 class="room-row"
-                                classList={{
-                                    active:
-                                        !props.client.activeDm() &&
-                                        props.client.activePub() === room.pub,
-                                }}
+                                classList={{ active: isActive(row) }}
                             >
                                 <button
                                     type="button"
                                     class="room-row-main"
-                                    onClick={() => {
-                                        void props.client.selectRoom(room.pub);
-                                        props.onOpenChat();
-                                    }}
+                                    onClick={() => openRow(row)}
                                 >
                                     <Avatar
-                                        publicKey={room.pub}
+                                        publicKey={
+                                            row.kind === "room"
+                                                ? row.room.pub
+                                                : row.peer
+                                        }
                                         size={40}
-                                        label={room.name}
+                                        label={row.name}
                                     />
                                     <span class="room-row-copy">
                                         <span class="room-row-name">
-                                            {room.name}
+                                            {row.name}
                                         </span>
                                         <span class="room-row-preview">
-                                            {summary()?.preview ?? ""}
+                                            {row.preview}
                                         </span>
                                     </span>
                                     <span class="room-row-meta">
                                         <span class="room-row-time">
-                                            {summary()?.ts
-                                                ? formatTime(summary().ts)
-                                                : ""}
+                                            {row.ts ? formatTime(row.ts) : ""}
                                         </span>
-                                        <Show
-                                            when={
-                                                (summary()?.unread ?? 0) > 0
-                                            }
-                                        >
+                                        <Show when={row.unread > 0}>
                                             <span class="room-row-unread">
-                                                {(summary()?.unread ?? 0) > 99
+                                                {row.unread > 99
                                                     ? "99+"
-                                                    : summary()?.unread}
+                                                    : row.unread}
                                             </span>
                                         </Show>
                                     </span>
                                 </button>
-                                <button
-                                    type="button"
-                                    class="icon-button subtle room-row-menu"
-                                    aria-label={`Actions for ${room.name}`}
-                                    onClick={(event) => {
-                                        const position = menuPosition(
-                                            event.currentTarget,
-                                        );
-                                        setMenu({ room, ...position });
-                                    }}
-                                >
-                                    <MoreIcon size={16} />
-                                </button>
+                                <Show when={row.kind === "room"}>
+                                    <button
+                                        type="button"
+                                        class="icon-button subtle room-row-menu"
+                                        aria-label={`Actions for ${row.name}`}
+                                        onClick={(event) => {
+                                            const position = menuPosition(
+                                                event.currentTarget,
+                                            );
+                                            setMenu({
+                                                room: (row as Extract<
+                                                    InboxRow,
+                                                    { kind: "room" }
+                                                >).room,
+                                                ...position,
+                                            });
+                                        }}
+                                    >
+                                        <MoreIcon size={16} />
+                                    </button>
+                                </Show>
                             </div>
-                        );
-                    }}
-                </For>
-            </nav>
+                        )}
+                    </For>
+                </nav>
 
-            <section class="dm-section">
-                <div class="dm-section-head">
-                    <span>Direct messages</span>
-                </div>
-                <div class="dm-list">
-                    <Show
-                        when={props.client.dmConversations().length > 0}
-                        fallback={
-                            <p class="dm-empty">No direct messages yet.</p>
-                        }
-                    >
-                        <For each={props.client.dmConversations()}>
-                            {(dm) => (
-                                <button
-                                    type="button"
-                                    class="room-row-main dm-row-main"
-                                    classList={{
-                                        active:
-                                            props.client.activeDm() ===
-                                            dm.sigPub,
-                                    }}
-                                    onClick={() => {
-                                        void props.client
-                                            .selectDm(dm.sigPub)
-                                            .then(() => props.onOpenChat());
-                                    }}
-                                >
-                                    <Avatar
-                                        publicKey={dm.sigPub}
-                                        size={32}
-                                        label={dm.name}
-                                    />
-                                    <span class="room-row-copy">
-                                        <span class="room-row-name">
-                                            {dm.name}
-                                        </span>
-                                        <span class="room-row-preview">
-                                            {dm.preview ||
-                                                (dm.ts
-                                                    ? ""
-                                                    : "No messages yet")}
-                                        </span>
-                                    </span>
-                                    <span class="room-row-meta">
-                                        <span class="room-row-time">
-                                            {dm.ts
-                                                ? formatTime(dm.ts)
-                                                : ""}
-                                        </span>
-                                        <Show when={dm.unread > 0}>
-                                            <span class="room-row-unread">
-                                                {dm.unread > 99
-                                                    ? "99+"
-                                                    : dm.unread}
-                                            </span>
-                                        </Show>
-                                    </span>
-                                </button>
-                            )}
-                        </For>
-                    </Show>
-                </div>
-            </section>
+                <button
+                    type="button"
+                    class="sidebar-fab"
+                    aria-label="Start something new"
+                    aria-haspopup="menu"
+                    aria-expanded={composeMenu() !== null}
+                    title="Start something new"
+                    onClick={(event) => {
+                        setComposeMenu(menuPositionAbove(event.currentTarget, 192));
+                    }}
+                >
+                    <PlusIcon size={22} />
+                </button>
+            </Show>
 
             <footer class="sidebar-foot">
                 <span class="sidebar-network">{networkLabel()}</span>
@@ -367,23 +439,7 @@ export function Sidebar(props: {
                     <DropdownMenu
                         x={state().x}
                         y={state().y}
-                        entries={[
-                            {
-                                label: "New message",
-                                icon: <UserIcon />,
-                                onSelect: () => props.onNewDm(),
-                            },
-                            {
-                                label: "New room",
-                                icon: <PlusIcon />,
-                                onSelect: () => props.onNewRoom(),
-                            },
-                            {
-                                label: "Join room",
-                                icon: <InboxIcon />,
-                                onSelect: () => props.onJoinRoom(),
-                            },
-                        ]}
+                        entries={composeEntries}
                         onClose={() => setComposeMenu(null)}
                     />
                 )}

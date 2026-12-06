@@ -33,6 +33,11 @@ export component AppWindow inherits Window {
     in property <string> members-label: "";
     in property <bool> rtl: false;
     in property <bool> notifications-enabled: false;
+    in property <bool> notify-sender: true;
+    in property <bool> notify-preview: true;
+    in property <string> theme: "ember";
+    in property <string> chat-pattern: "dots";
+    in property <bool> animations: true;
     in property <bool> warming: false;
     in property <bool> transfer-active: false;
     in property <string> transfer-label: "";
@@ -142,6 +147,11 @@ export component AppWindow inherits Window {
     callback attest-node(string, string);
     callback set-rtl(bool);
     callback set-notifications(bool);
+    callback set-notify-sender(bool);
+    callback set-notify-preview(bool);
+    callback set-theme(string);
+    callback set-chat-pattern(string);
+    callback set-animations(bool);
     callback start-host(string, string);
     callback stop-host();
     callback set-host-auto-start(bool, string, string);
@@ -181,6 +191,14 @@ export component AppWindow inherits Window {
         - root.bottom-inset;
     private property <bool> can-back: root.feedback-open || root.sheet != 0
         || root.emoji-open || (root.phone && root.page == 1);
+    init => {
+        Theme.apply(root.theme);
+    }
+
+    changed theme => {
+        Theme.apply(root.theme);
+    }
+
     changed emoji-open => {
         if (root.emoji-open) {
             key-scope.focus();
@@ -233,13 +251,16 @@ export component AppWindow inherits Window {
         }
 
         if root.phone : RoomsPane {
-            visible: root.page == 0;
-            x: root.inset-left;
+            x: root.inset-left + (root.page == 0 ? 0px : -root.width);
             y: root.inset-top;
+            animate x {
+                duration: root.animations ? Theme.motion-base : 0ms;
+                easing: ease-out;
+            }
             width: root.width - root.inset-left - root.inset-right;
             height: root.content-height;
             rooms: root.rooms;
-            dm-rows: root.dm-rows;
+            animations: root.animations;
             identity-label: root.identity-label;
             identity-initial: root.identity-initial;
             identity-avatar-path: root.identity-avatar-path;
@@ -299,12 +320,17 @@ export component AppWindow inherits Window {
         }
 
         if root.phone : ChatPane {
-            visible: root.page == 1;
-            x: root.inset-left;
+            x: root.inset-left + (root.page == 1 ? 0px : root.width);
             y: root.inset-top;
+            animate x {
+                duration: root.animations ? Theme.motion-base : 0ms;
+                easing: ease-out;
+            }
             width: root.width - root.inset-left - root.inset-right;
             height: root.content-height;
             messages: root.messages;
+            chat-pattern: root.chat-pattern;
+            animations: root.animations;
             dm-mode: root.dm-mode;
             room-name: root.dm-mode ? root.active-dm-name : root.active-room;
             room-id: root.dm-mode ? root.active-dm-key : root.room-key;
@@ -387,7 +413,7 @@ export component AppWindow inherits Window {
                 width: root.tablet ? Theme.rail-width : Theme.sidebar-width;
                 height: 100%;
                 rooms: root.rooms;
-                dm-rows: root.dm-rows;
+                animations: root.animations;
                 identity-label: root.identity-label;
                 identity-initial: root.identity-initial;
                 identity-avatar-path: root.identity-avatar-path;
@@ -447,6 +473,8 @@ export component AppWindow inherits Window {
                 width: root.width - (root.tablet ? Theme.rail-width : Theme.sidebar-width) - 1px;
                 height: parent.height - (root.emoji-open ? root.emoji-panel-height : 0px);
                 messages: root.messages;
+                chat-pattern: root.chat-pattern;
+                animations: root.animations;
                 dm-mode: root.dm-mode;
                 room-name: root.dm-mode ? root.active-dm-name : root.active-room;
                 room-id: root.dm-mode ? root.active-dm-key : root.room-key;
@@ -703,6 +731,11 @@ export component AppWindow inherits Window {
                     enc-pub: root.identity-enc-pub;
                     rtl: root.rtl;
                     notifications-enabled: root.notifications-enabled;
+                    notify-sender: root.notify-sender;
+                    notify-preview: root.notify-preview;
+                    theme: root.theme;
+                    chat-pattern: root.chat-pattern;
+                    animations: root.animations;
                     network-label: root.network-label;
                     socks5: root.socks5;
                     socks5-input <=> root.socks5-input;
@@ -739,6 +772,11 @@ export component AppWindow inherits Window {
                     unblock-node(node) => { root.unblock-node(node); }
                     set-rtl(enabled) => { root.set-rtl(enabled); }
                     set-notifications(enabled) => { root.set-notifications(enabled); }
+                    set-notify-sender(enabled) => { root.set-notify-sender(enabled); }
+                    set-notify-preview(enabled) => { root.set-notify-preview(enabled); }
+                    set-theme(value) => { root.set-theme(value); }
+                    set-chat-pattern(value) => { root.set-chat-pattern(value); }
+                    set-animations(enabled) => { root.set-animations(enabled); }
                     set-socks5(value) => { root.set-socks5(value); }
                     start-host(port, proto) => { root.start-host(port, proto); }
                     stop-host => { root.stop-host(); }

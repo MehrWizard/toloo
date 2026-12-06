@@ -80,9 +80,12 @@ dynamically.
 
 ## Browser E2E
 
-The end-to-end test covers identity setup, relay configuration, room
-create/share, join, send, key-holder commit, cross-client receipt, and an
-encrypted DM text exchange. It also asserts the attachment UI is absent. It starts
+The end-to-end test covers identity setup, relay configuration, the two-tab
+inbox shell, theme/background/motion settings, room create/share, join, send,
+key-holder commit, cross-client receipt, message-action labels, and an
+encrypted DM text exchange. It also asserts the attachment UI is absent and
+checks the FAB/composer layout bounds. Set `TOLOO_E2E_ARTIFACTS=/path` to save
+`inbox.png` and `chat.png` for visual review. It starts
 `toloo relay` and a static server itself; no external network is used. It
 requires Chrome/Chromium on `PATH` or `CHROME_BIN`, plus a built CLI and HTTP
 web bundle:
@@ -102,9 +105,10 @@ uploaded artifact.
 
 ## Current scope and limitations
 
-- Identity and room private keys are stored in a passphrase-encrypted vault in
-  IndexedDB. The tab must be unlocked after reload; plaintext vault records
-  from older versions are migrated on setup.
+- Identity and room private keys are encrypted in IndexedDB with a random
+  device key by default, so a reload does not prompt. Enabling a passphrase in
+  Security settings switches the vault to passphrase unlocking; plaintext
+  vault records from older versions are migrated on setup.
 - A browser with a room key commits pending joins/messages while its tab is
   open (polling every 12 seconds). If the key-holder tab is offline, events
   stay uncommitted; the relay now exposes those events through `pool.exchange`
@@ -113,8 +117,12 @@ uploaded artifact.
   background room syncs incrementally per minute; background refreshes update
   summaries without replacing the active chat. Cursors are in-memory, so a
   reload performs one tail resync.
-- Group chat, room creation/join, invites, member counts, notifications, and
-  moderation actions work. Direct messages use the cached static-static v2
+- The inbox shares the design contract with native: three themes, four chat
+  backgrounds, shared motion tokens, and the same `Messages` / `Mini Apps`
+  tabs. Motion honors both the appearance setting and
+  `prefers-reduced-motion`.
+- Group chat, room creation/join, invites, member counts, notifications
+  (including sender/preview privacy toggles), and moderation actions work. Direct messages use the cached static-static v2
   pair key; add a contact with their signing and encryption public keys to
   start a conversation. Delivery acks are generated automatically.
 - Room messages support reactions and edits. Reactions aggregate unique

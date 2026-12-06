@@ -334,6 +334,13 @@ export class Page {
         if (!clicked) throw new Error(`${this.name}: missing ${selector}`);
     }
 
+    async screenshot(file) {
+        const result = await this.cdp.send("Page.captureScreenshot", {
+            format: "png",
+        });
+        writeFileSync(file, Buffer.from(result.data, "base64"));
+    }
+
     async clickText(selector, text) {
         const clicked = await this.evaluate(
             `(() => {

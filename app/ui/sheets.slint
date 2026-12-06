@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { SettingsCopy, SettingsTabsCopy } from "design-copy.slint";
+import { ChatPatternsCopy, SettingsCopy, SettingsTabsCopy, ThemesCopy } from "design-copy.slint";
 import { Avatar, Divider, FieldLabel, IconButton, PrimaryButton, SecondaryButton, SheetHandle, TextField } from "components.slint";
 import { BlockedRow, RelayRow } from "models.slint";
 
@@ -158,6 +158,11 @@ export component SettingsSheet inherits Rectangle {
     in property <string> enc-pub: "";
     in property <bool> rtl: false;
     in property <bool> notifications-enabled: false;
+    in property <bool> notify-sender: true;
+    in property <bool> notify-preview: true;
+    in property <string> theme: "ember";
+    in property <string> chat-pattern: "dots";
+    in property <bool> animations: true;
     in property <string> network-label: "";
     in property <string> socks5: "";
     in-out property <string> socks5-input: "";
@@ -190,6 +195,11 @@ export component SettingsSheet inherits Rectangle {
     callback unblock-node(string);
     callback set-rtl(bool);
     callback set-notifications(bool);
+    callback set-notify-sender(bool);
+    callback set-notify-preview(bool);
+    callback set-theme(string);
+    callback set-chat-pattern(string);
+    callback set-animations(bool);
     callback set-socks5(string);
     callback start-host(string, string);
     callback stop-host();
@@ -575,14 +585,91 @@ export component SettingsSheet inherits Rectangle {
                     text: root.notifications-enabled ? "Notifications: on" : "Notifications: off";
                     clicked => { root.set-notifications(!root.notifications-enabled); }
                 }
+                if root.notifications-enabled : VerticalLayout {
+                    spacing: 8px;
+                    SecondaryButton {
+                        text: root.notify-sender ? "Sender names: shown" : "Sender names: hidden";
+                        clicked => { root.set-notify-sender(!root.notify-sender); }
+                    }
+                    SecondaryButton {
+                        text: root.notify-preview ? "Message preview: shown" : "Message preview: hidden";
+                        clicked => { root.set-notify-preview(!root.notify-preview); }
+                    }
+                    Text {
+                        text: "Hiding sender names or message previews keeps the notification to the room name only. Notification permission is requested by the system when you enable them.";
+                        color: Theme.muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
+                }
                 }
 
                 if root.tab == "appearance" : VerticalLayout {
                 spacing: 10px;
+                FieldLabel { text: "THEME"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for item in ThemesCopy.items : Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: root.theme == item.id ? Theme.accent : Theme.border;
+                        background: root.theme == item.id ? Theme.surface-2 : Theme.bg;
+                        Text {
+                            text: item.title;
+                            color: root.theme == item.id ? Theme.text : Theme.text-2;
+                            font-size: Theme.font-sm;
+                            font-weight: root.theme == item.id ? 600 : 400;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            width: 100%;
+                            height: 100%;
+                        }
+                        TouchArea {
+                            clicked => { root.set-theme(item.id); }
+                        }
+                    }
+                }
+                FieldLabel { text: "CHAT BACKGROUND"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for item in ChatPatternsCopy.items : Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: root.chat-pattern == item.id ? Theme.accent : Theme.border;
+                        background: root.chat-pattern == item.id ? Theme.surface-2 : Theme.bg;
+                        Text {
+                            text: item.title;
+                            color: root.chat-pattern == item.id ? Theme.text : Theme.text-2;
+                            font-size: Theme.font-sm;
+                            font-weight: root.chat-pattern == item.id ? 600 : 400;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            width: 100%;
+                            height: 100%;
+                        }
+                        TouchArea {
+                            clicked => { root.set-chat-pattern(item.id); }
+                        }
+                    }
+                }
                 FieldLabel { text: SettingsCopy.layout; }
                 SecondaryButton {
                     text: root.rtl ? "Right-to-left: on" : "Right-to-left: off";
                     clicked => { root.set-rtl(!root.rtl); }
+                }
+                SecondaryButton {
+                    text: root.animations ? "Motion: full" : "Motion: reduced";
+                    clicked => { root.set-animations(!root.animations); }
+                }
+                Text {
+                    text: "Reduced motion removes view and panel transitions. The system setting is always respected on the web client.";
+                    color: Theme.muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
                 }
                 }
 

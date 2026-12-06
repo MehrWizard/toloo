@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,7 @@ function themeValues() {
     const native = new Map(
         [
             ...read("app/ui/theme.slint").matchAll(
-                /out property <(?:color|length)> ([\w-]+): ([^;]+);/g,
+                /(?:out|in-out) property <(?:color|length)> ([\w-]+): ([^;]+);/g,
             ),
         ].map((match) => [match[1], match[2].trim()]),
     );
@@ -106,13 +106,20 @@ test("native and web render the contract settings sections", () => {
         "web settings sections drifted from the contract",
     );
 
-    const generatedTabs = [
-        ...read("app/ui/design-copy.slint").matchAll(
-            /\{ id: "([^"]+)", title: "([^"]*)" \}/g,
-        ),
-    ].map((match) => ({ id: match[1], title: match[2] }));
+    const generatedTabs = choiceItems("SettingsTabsCopy");
     assert.deepEqual(generatedTabs, contract.settingsTabs);
 });
+
+function choiceItems(name) {
+    const source = read("app/ui/design-copy.slint");
+    const start = source.indexOf(`export global ${name}`);
+    assert.ok(start >= 0, `missing ${name}`);
+    const end = source.indexOf("\n}", start);
+    const block = source.slice(start, end);
+    return [
+        ...block.matchAll(/\{ id: "([^"]+)", title: "([^"]*)" \}/g),
+    ].map((match) => ({ id: match[1], title: match[2] }));
+}
 
 test("emoji datasets are generated from the contract", () => {
     const expected = contract.emojiCategories.flatMap((category) =>
@@ -248,6 +255,93 @@ test("icon references are declared in the shared contract", () => {
         ].map((match) => match[1]),
     );
     assert.deepEqual([...generatedIcons].sort(), [...declared].sort());
+});
+
+test("appearance, patterns, sidebar tabs, and motion stay in parity", () => {
+    assert.deepEqual(
+        generatedTsArray("SIDEBAR_TABS"),
+        contract.sidebarTabs,
+    );
+    assert.deepEqual(generatedTsArray("CHAT_PATTERNS"), contract.chatPatterns);
+    assert.deepEqual(
+        generatedTsArray("THEMES"),
+        contract.themes.map((theme) => ({
+            id: theme.id,
+            title: theme.title,
+        })),
+    );
+    assert.deepEqual(generatedTsArray("MOTION"), contract.motion);
+
+    assert.deepEqual(choiceItems("SidebarTabsCopy"), contract.sidebarTabs);
+    assert.deepEqual(choiceItems("ChatPatternsCopy"), contract.chatPatterns);
+    assert.deepEqual(
+        choiceItems("ThemesCopy"),
+        contract.themes.map((theme) => ({
+            id: theme.id,
+            title: theme.title,
+        })),
+    );
+
+    const nativeTheme = read("app/ui/theme.slint");
+    for (const theme of contract.themes) {
+        assert.ok(
+            nativeTheme.includes(`name == "${theme.id}"`),
+            `native Theme.apply is missing ${theme.id}`,
+        );
+    }
+    const webCss = read("web/src/generated/design.css");
+    for (const theme of contract.themes.slice(1)) {
+        assert.ok(
+            webCss.includes(`:root[data-theme="${theme.id}"]`),
+            `web theme ${theme.id} is missing`,
+        );
+    }
+
+    const styles = read("web/src/styles.css");
+    for (const pattern of contract.chatPatterns) {
+        if (pattern.id === "none") continue;
+        assert.ok(
+            styles.includes(`.chat[data-pattern="${pattern.id}"]`),
+            `web chat pattern ${pattern.id} is missing`,
+        );
+        assert.ok(
+            existsSync(
+                path.join(assetsDir, "patterns", `${pattern.id}.svg`),
+            ),
+            `native pattern ${pattern.id}.svg is missing`,
+        );
+    }
+    for (const duration of ["fast", "base", "slow"]) {
+        assert.ok(
+            webCss.includes(`--motion-${duration}: ${contract.motion[duration]}ms`),
+            `web motion token ${duration} drifted`,
+        );
+        assert.ok(
+            nativeTheme.includes(
+                `motion-${duration}: ${contract.motion[duration]}ms`,
+            ),
+            `native motion token ${duration} drifted`,
+        );
+    }
+    assert.ok(
+        styles.includes('[data-motion="reduced"]'),
+        "web reduced-motion override is missing",
+    );
+    assert.ok(
+        styles.includes("@media (prefers-reduced-motion: reduce)"),
+        "system reduced-motion override is missing",
+    );
+});
+
+test("icons render without unresolved currentColor", () => {
+    for (const file of readdirSync(path.join(assetsDir, "icons"))) {
+        if (!file.endsWith(".svg")) continue;
+        const source = read(path.join("assets", "icons", file));
+        assert.ok(
+            !source.includes("currentColor"),
+            `assets/icons/${file} uses currentColor, which native SVG rendering resolves to black`,
+        );
+    }
 });
 
 test("responsive breakpoints use the shared values", () => {

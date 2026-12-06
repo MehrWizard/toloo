@@ -27,6 +27,10 @@ migrated on first launch.
 ## Architecture
 
 - `ui/app.slint` — identity, relay, room, invite, and chat UI.
+- `ui/rooms.slint` — two-tab inbox (`Messages` / `Mini Apps`), unified
+  room+DM list, and the compose FAB.
+- `ui/theme.slint` — generated palette that switches at runtime between Ember,
+  Midnight, and Daylight; chat backgrounds come from `assets/patterns/`.
 - `src/engine.rs` — owned engine thread with a Tokio current-thread runtime,
   `toloo-lib` pool/transports, relay polling, room commit authority, and
   snapshot generation.

@@ -1,5 +1,7 @@
 export struct RoomRow {
     room-id: string,
+    peer-id: string,
+    kind: string,
     display-name: string,
     initial: string,
     avatar-path: string,
@@ -8,6 +10,7 @@ export struct RoomRow {
     has-key: bool,
     preview: string,
     time-label: string,
+    timestamp: float,
     unread: int,
     member-count: int,
 }

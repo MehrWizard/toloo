@@ -36,6 +36,8 @@ outside this repository. The last Tauri app snapshot is preserved as the
   data directory, desktop/Android builds.
 - [`web/README.md`](web/README.md) — browser client development
   and current limitations.
+- [`docs/UI_GUIDELINES.md`](docs/UI_GUIDELINES.md) — shared native/web UI
+  rules, motion guidance, references, and UI testing coverage.
 - [`TODO.md`](TODO.md) — current roadmap and open work.
 - [`THROUGHPUT_AUDIT.md`](THROUGHPUT_AUDIT.md) — historical optimization
   audit and measurement history.
@@ -170,7 +172,7 @@ toloo-core  ←  toloo-lib  ←  toloo-cli
   current.
 - **Releases are `v0.1.N` tags.** Pushing a tag runs
   `.github/workflows/release.yml`; every release asset name includes the
-  version (for example `toloo-app-0.1.18-linux-x86_64`).
+  version (for example `toloo-app-0.2.0-linux-x86_64`).
 
 ---
 

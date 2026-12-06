@@ -1,11 +1,11 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Avatar, ComposeButton, Divider, DropdownItem, DropdownSeparator, IconButton, TextField } from "components.slint";
-import { DmRow, RoomRow } from "models.slint";
+import { SidebarTabsCopy } from "design-copy.slint";
+import { AppIcon, Avatar, Divider, DropdownItem, DropdownSeparator, IconButton, TextField } from "components.slint";
+import { RoomRow } from "models.slint";
 
 export component RoomsPane inherits Rectangle {
     in property <[RoomRow]> rooms;
-    in property <[DmRow]> dm-rows;
     in property <string> identity-label;
     in property <string> identity-initial: "?";
     in property <string> identity-avatar-path;
@@ -15,7 +15,9 @@ export component RoomsPane inherits Rectangle {
     in property <bool> compact: false;
     in property <bool> phone: false;
     in property <bool> rtl: false;
+    in property <bool> animations: true;
     in-out property <string> search: "";
+    in-out property <string> sidebar-tab: "messages";
     callback select-room(string);
     callback sync-room(string);
     callback share-room(string);
@@ -42,8 +44,8 @@ export component RoomsPane inherits Rectangle {
     private property <length> menu-height: 303px;
     private property <length> compose-menu-x: 0px;
     private property <length> compose-menu-y: 0px;
-    private property <length> compose-menu-width: 196px;
-    private property <length> compose-menu-height: 132px;
+    private property <length> compose-menu-width: 212px;
+    private property <length> compose-menu-height: 176px;
 
     background: Theme.surface;
     height: 100%;
@@ -56,7 +58,7 @@ export component RoomsPane inherits Rectangle {
             background: Theme.surface;
             HorizontalLayout {
                 padding-left: 11px;
-                padding-right: 8px;
+                padding-right: 10px;
                 spacing: 9px;
                 cross-axis-alignment: center;
 
@@ -65,62 +67,92 @@ export component RoomsPane inherits Rectangle {
                     label: root.identity-initial;
                     path: root.identity-avatar-path;
                     palette: root.identity-avatar-palette;
-                    layout-order: root.rtl ? 4 : 0;
+                    layout-order: root.rtl ? 2 : 0;
                     TouchArea {
                         clicked => { root.open-settings(); }
                     }
                 }
-                Text {
-                    text: root.identity-label;
-                    color: Theme.text;
-                    font-size: Theme.font-ui;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    max-width: 170px;
-                    layout-order: root.rtl ? 3 : 1;
-                    TouchArea {
-                        clicked => { root.open-settings(); }
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    layout-order: 1;
+                    spacing: 1px;
+                    Text {
+                        text: root.identity-label;
+                        color: Theme.text;
+                        font-size: Theme.font-ui;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-alignment: root.rtl ? right : left;
+                    }
+                    Text {
+                        text: root.network-label;
+                        color: Theme.muted;
+                        font-size: Theme.font-xs;
+                        overflow: elide;
+                        horizontal-alignment: root.rtl ? right : left;
                     }
                 }
-                Rectangle { horizontal-stretch: 1; min-width: 1px; layout-order: 2; }
                 IconButton {
-                    icon: @image-url("../../assets/icons/inbox.svg");
+                    icon: @image-url("../../assets/icons/settings.svg");
                     tint: Theme.text-2;
-                    layout-order: root.rtl ? 1 : 3;
-                    clicked => { root.import-room(); }
+                    layout-order: root.rtl ? 0 : 2;
+                    clicked => { root.open-settings(); }
                 }
-                compose-button := ComposeButton {
-                    layout-order: root.rtl ? 0 : 4;
-                    clicked => {
-                        root.compose-menu-x = max(
-                            8px,
-                            min(
-                                compose-button.absolute-position.x - root.absolute-position.x
-                                    + (root.rtl ? 0px : compose-button.width - root.compose-menu-width),
-                                root.width - root.compose-menu-width - 8px,
-                            ),
-                        );
-                        root.compose-menu-y = compose-button.absolute-position.y
-                            - root.absolute-position.y + compose-button.height + 4px;
-                        compose-menu.show();
+            }
+        }
+
+        Rectangle {
+            height: 44px;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 4px;
+
+                for tab in SidebarTabsCopy.tabs : Rectangle {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    border-radius: Theme.radius-sm;
+                    background: root.sidebar-tab == tab.id
+                        ? Theme.surface-2 : transparent;
+
+                    Text {
+                        text: tab.title;
+                        color: root.sidebar-tab == tab.id ? Theme.text : Theme.text-2;
+                        font-size: Theme.font-sm;
+                        font-weight: root.sidebar-tab == tab.id ? 600 : 500;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        width: 100%;
+                        height: 100%;
+                    }
+                    TouchArea {
+                        clicked => {
+                            root.sidebar-tab = tab.id;
+                            if (tab.id != "messages") {
+                                root.search = "";
+                                root.search-changed("");
+                            }
+                        }
                     }
                 }
             }
         }
-        Divider {}
 
-        Rectangle {
-            height: 48px;
+        if root.sidebar-tab == "messages" : Rectangle {
+            height: 46px;
             background: Theme.surface;
             VerticalLayout {
                 padding-left: 10px;
                 padding-right: 10px;
-                padding-top: 7px;
+                padding-top: 5px;
                 padding-bottom: 7px;
                 TextField {
                     text <=> root.search;
-                    placeholder: "Search rooms…";
+                    placeholder: "Search chats…";
                     rtl: root.rtl;
                     field-height: 34px;
                     edited => { root.search-changed(root.search); }
@@ -129,27 +161,38 @@ export component RoomsPane inherits Rectangle {
         }
         Divider {}
 
-        ScrollView {
+        if root.sidebar-tab == "messages" : ScrollView {
             vertical-stretch: 1;
             vertical-scrollbar-policy: always-off;
             VerticalLayout {
                 spacing: 0px;
 
                 if root.rooms.length == 0 : Rectangle {
-                    height: 150px;
-                    Text {
-                        text: "No rooms yet.\nAdd a room with +.";
-                        color: Theme.muted;
-                        font-size: Theme.font-ui;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    height: 180px;
+                    VerticalLayout {
                         width: 100%;
                         height: 100%;
+                        alignment: center;
+                        spacing: 8px;
+                        Text {
+                            text: "No conversations yet";
+                            color: Theme.text-2;
+                            font-size: Theme.font-ui;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Tap + to start a message,\ncreate a room, or join one.";
+                            color: Theme.muted;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
                     }
                 }
 
-                for room in root.rooms : Rectangle {
-                    height: 66px;
+                for room in root.rooms : room-item := Rectangle {
+                    height: 64px;
                     background: room.selected && !root.phone ? Theme.surface-2 : transparent;
 
                     if room.selected && !root.phone : Rectangle {
@@ -160,7 +203,7 @@ export component RoomsPane inherits Rectangle {
                     }
                     HorizontalLayout {
                         padding-left: 11px;
-                        padding-right: 10px;
+                        padding-right: 8px;
                         spacing: 10px;
                         cross-axis-alignment: center;
 
@@ -208,7 +251,7 @@ export component RoomsPane inherits Rectangle {
                                     : room.unread < 100 ? 22px : 28px;
                                 border-radius: 8px;
                                 background: Theme.accent;
-                                unread-text := Text {
+                                Text {
                                     text: room.unread > 99 ? "99+" : "\{room.unread}";
                                     color: #fff;
                                     font-size: 9px;
@@ -220,162 +263,144 @@ export component RoomsPane inherits Rectangle {
                                 }
                             }
                         }
-                        menu-button := IconButton {
+                        if room.kind == "room" : IconButton {
                             icon: @image-url("../../assets/icons/more.svg");
                             tint: Theme.muted;
-                            button-size: 30px;
+                            button-size: 28px;
                             layout-order: root.rtl ? 0 : 3;
                             clicked => {
                                 root.menu-room-id = room.room-id;
                                 root.menu-room-name = room.display-name;
                                 root.menu-has-key = room.has-key;
-                                root.menu-x = menu-button.absolute-position.x - root.absolute-position.x
-                                    + (root.rtl ? 0px : menu-button.width - root.menu-width);
-                                root.menu-y = menu-button.absolute-position.y - root.absolute-position.y
-                                    + menu-button.height + 2px;
+                                root.menu-x = root.rtl ? 8px : root.width - root.menu-width - 8px;
+                                root.menu-y = max(
+                                    8px,
+                                    room-item.absolute-position.y - root.absolute-position.y + 46px,
+                                );
                                 room-menu.show();
                             }
                         }
                     }
                     TouchArea {
-                        x: root.rtl ? 42px : 0px;
-                        width: parent.width - 42px;
+                        x: root.rtl ? 50px : 0px;
+                        width: parent.width - 50px;
                         height: parent.height;
-                        clicked => { root.select-room(room.room-id); }
+                        clicked => {
+                            if (room.kind == "dm") {
+                                root.select-dm(room.peer-id);
+                            } else {
+                                root.select-room(room.room-id);
+                            }
+                        }
                     }
                 }
             }
         }
+
+        if root.sidebar-tab == "mini-apps" : Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface;
+            VerticalLayout {
+                width: 100%;
+                height: 100%;
+                alignment: center;
+                padding: 28px;
+                spacing: 12px;
+                Rectangle {
+                    width: 64px;
+                    height: 64px;
+                    border-radius: 20px;
+                    background: Theme.surface-2;
+                    AppIcon {
+                        source: @image-url("../../assets/icons/logo.svg");
+                        icon-size: 30px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        tint: Theme.accent;
+                    }
+                }
+                Text {
+                    text: "Mini Apps";
+                    color: Theme.text;
+                    font-size: Theme.font-title;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Small local web apps and games will live here, with the same identity and relay permissions as chat.";
+                    color: Theme.muted;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
         Divider {}
 
         Rectangle {
-            height: 32px;
+            height: 40px;
             background: Theme.surface;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 8px;
-                spacing: 6px;
-                cross-axis-alignment: center;
-                Text {
-                    text: "DIRECT MESSAGES";
-                    color: Theme.muted;
-                    font-size: 9px;
-                    font-weight: 700;
-                    letter-spacing: 1px;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    horizontal-alignment: root.rtl ? right : left;
-                }
-            }
-        }
-        if root.dm-rows.length > 0 : ScrollView {
-            height: min(root.dm-rows.length * 58px, 174px);
-            vertical-scrollbar-policy: always-off;
-            VerticalLayout {
-                for dm in root.dm-rows : Rectangle {
-                    height: 58px;
-                    background: dm.selected && !root.phone ? Theme.surface-2 : transparent;
-                    if dm.selected && !root.phone : Rectangle {
-                        x: root.rtl ? parent.width - self.width : 0px;
-                        width: 3px;
-                        height: 100%;
-                        background: Theme.accent;
-                    }
-                    HorizontalLayout {
-                        padding-left: 11px;
-                        padding-right: 10px;
-                        spacing: 10px;
-                        cross-axis-alignment: center;
-                        Avatar {
-                            avatar-size: 34px;
-                            label: dm.initial;
-                            path: dm.avatar-path;
-                            palette: dm.avatar-palette;
-                            layout-order: root.rtl ? 3 : 0;
-                        }
-                        VerticalLayout {
-                            vertical-stretch: 1;
-                            horizontal-stretch: 1;
-                            layout-order: root.rtl ? 2 : 1;
-                            spacing: 1px;
-                            Text {
-                                text: dm.display-name;
-                                color: Theme.text;
-                                font-size: Theme.font-ui;
-                                font-weight: 600;
-                                overflow: elide;
-                                horizontal-alignment: root.rtl ? right : left;
-                            }
-                            Text {
-                                text: dm.preview;
-                                color: Theme.muted;
-                                font-size: Theme.font-sm;
-                                overflow: elide;
-                                horizontal-alignment: root.rtl ? right : left;
-                            }
-                        }
-                        VerticalLayout {
-                            layout-order: root.rtl ? 1 : 2;
-                            spacing: 4px;
-                            cross-axis-alignment: center;
-                            Text {
-                                text: dm.time-label;
-                                color: Theme.muted;
-                                font-size: Theme.font-xs;
-                                horizontal-alignment: right;
-                            }
-                            if dm.unread > 0 : Rectangle {
-                                height: 16px;
-                                width: dm.unread < 10 ? 16px : dm.unread < 100 ? 22px : 28px;
-                                border-radius: 8px;
-                                background: Theme.accent;
-                                Text {
-                                    text: dm.unread > 99 ? "99+" : "\{dm.unread}";
-                                    color: #fff;
-                                    font-size: 9px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    width: 100%;
-                                    height: 100%;
-                                }
-                            }
-                        }
-                    }
-                    TouchArea {
-                        x: root.rtl ? 0px : 42px;
-                        width: parent.width - 42px;
-                        height: parent.height;
-                        clicked => { root.select-dm(dm.peer-id); }
-                    }
-                }
-            }
-        }
-        Divider {}
-
-        Rectangle {
-            height: 44px;
-            background: Theme.surface;
-            HorizontalLayout {
-                padding-left: 11px;
-                padding-right: 8px;
                 spacing: 7px;
                 cross-axis-alignment: center;
                 Text {
-                    text: root.network-label;
+                    text: root.status;
                     color: Theme.text-2;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.font-xs;
                     vertical-alignment: center;
                     layout-order: root.rtl ? 2 : 0;
                     overflow: elide;
+                    horizontal-stretch: 1;
                 }
-                Rectangle { horizontal-stretch: 1; min-width: 1px; layout-order: 1; }
                 IconButton {
                     icon: @image-url("../../assets/icons/relay.svg");
                     tint: Theme.muted;
-                    layout-order: root.rtl ? 0 : 2;
+                    button-size: 30px;
+                    layout-order: root.rtl ? 0 : 1;
                     clicked => { root.open-relays(); }
                 }
+            }
+        }
+    }
+
+    fab := Rectangle {
+        visible: root.sidebar-tab == "messages";
+        x: root.rtl ? 14px : root.width - 66px;
+        y: root.height - 66px;
+        width: 52px;
+        height: 52px;
+        border-radius: 26px;
+        background: fab-touch.pressed ? Theme.accent-strong : Theme.accent;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000077;
+        drop-shadow-offset-y: 5px;
+
+        AppIcon {
+            source: @image-url("../../assets/icons/plus.svg");
+            icon-size: 22px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            tint: Theme.accent-ink;
+        }
+        fab-touch := TouchArea {
+            clicked => {
+                root.compose-menu-x = max(
+                    8px,
+                    min(
+                        fab.absolute-position.x - root.absolute-position.x
+                            + (root.rtl ? 0px : fab.width - root.compose-menu-width),
+                        root.width - root.compose-menu-width - 8px,
+                    ),
+                );
+                root.compose-menu-y = max(
+                    8px,
+                    fab.absolute-position.y - root.absolute-position.y
+                        - root.compose-menu-height - 8px,
+                );
+                compose-menu.show();
             }
         }
     }
@@ -390,7 +415,7 @@ export component RoomsPane inherits Rectangle {
         Rectangle {
             width: 100%;
             height: 100%;
-            border-radius: Theme.radius-sm;
+            border-radius: Theme.radius;
             border-width: 1px;
             border-color: Theme.border-strong;
             background: Theme.surface;
@@ -476,7 +501,7 @@ export component RoomsPane inherits Rectangle {
         Rectangle {
             width: 100%;
             height: 100%;
-            border-radius: Theme.radius-sm;
+            border-radius: Theme.radius;
             border-width: 1px;
             border-color: Theme.border-strong;
             background: Theme.surface;
@@ -510,6 +535,14 @@ export component RoomsPane inherits Rectangle {
                     clicked => {
                         compose-menu.close();
                         root.open-join-room();
+                    }
+                }
+                DropdownItem {
+                    icon: @image-url("../../assets/icons/file.svg");
+                    label: "Import room key";
+                    clicked => {
+                        compose-menu.close();
+                        root.import-room();
                     }
                 }
             }

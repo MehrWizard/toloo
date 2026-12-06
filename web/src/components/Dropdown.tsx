@@ -12,10 +12,17 @@ export interface DropdownEntry {
     onSelect?: () => void;
 }
 
+export interface DropdownReaction {
+    emoji: string;
+    disabled?: boolean;
+    onSelect: () => void;
+}
+
 export function DropdownMenu(props: {
     x: number;
     y: number;
     entries: DropdownEntry[];
+    reactions?: DropdownReaction[];
     onClose: () => void;
 }): JSX.Element {
     let menu: HTMLDivElement | undefined;
@@ -49,6 +56,27 @@ export function DropdownMenu(props: {
                 role="menu"
                 style={{ left: `${props.x}px`, top: `${props.y}px` }}
             >
+                <Show when={props.reactions && props.reactions.length > 0}>
+                    <div class="dropdown-reactions">
+                        <For each={props.reactions}>
+                            {(reaction) => (
+                                <button
+                                    type="button"
+                                    class="dropdown-reaction"
+                                    aria-label={`React with ${reaction.emoji}`}
+                                    disabled={reaction.disabled}
+                                    onClick={() => {
+                                        props.onClose();
+                                        reaction.onSelect();
+                                    }}
+                                >
+                                    {reaction.emoji}
+                                </button>
+                            )}
+                        </For>
+                    </div>
+                    <div class="dropdown-separator" />
+                </Show>
                 <For each={props.entries}>
                     {(entry) => (
                         <Show
@@ -88,4 +116,16 @@ export function menuPosition(element: HTMLElement): {
     const rect = element.getBoundingClientRect();
     const rtl = document.documentElement.dir === "rtl";
     return { x: rtl ? rect.left : rect.right - 224, y: rect.bottom + 2 };
+}
+
+export function menuPositionAbove(
+    element: HTMLElement,
+    height: number,
+): { x: number; y: number } {
+    const rect = element.getBoundingClientRect();
+    const rtl = document.documentElement.dir === "rtl";
+    return {
+        x: rtl ? rect.left : rect.right - 224,
+        y: Math.max(8, rect.top - height - 6),
+    };
 }
