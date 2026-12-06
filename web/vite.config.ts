@@ -25,6 +25,7 @@ function cspPlugin(secure: boolean): Plugin {
 }
 
 const secureCsp = process.env.TOLOO_WEB_CSP_INSECURE !== "1";
+const galleryOnly = process.env.TOLOO_GALLERY === "1";
 
 export default defineConfig({
     plugins: [solid(), cspPlugin(secureCsp)],
@@ -34,5 +35,8 @@ export default defineConfig({
     },
     build: {
         target: "es2022",
+        rollupOptions: galleryOnly
+            ? { input: { gallery: "gallery.html" } }
+            : undefined,
     },
 });

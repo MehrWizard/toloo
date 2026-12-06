@@ -8,3 +8,4 @@ __pycache__/
 *.pyc
 
 /web/e2e/artifacts/
+/web/dist-visual/

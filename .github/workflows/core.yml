@@ -82,6 +82,25 @@ jobs:
           name: toloo-e2e-screenshots
           path: web/e2e/artifacts/
           if-no-files-found: ignore
+      - name: Build deterministic UI fixture
+        working-directory: web
+        env:
+          TOLOO_GALLERY: "1"
+        run: npm run build:visual
+      - name: Visual regression baselines
+        working-directory: web
+        env:
+          TOLOO_VISUAL_ARTIFACTS: ${{ github.workspace }}/web/e2e/artifacts
+        run: npm run test:visual
+      - name: Upload visual fixtures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toloo-visual-fixtures
+          path: |
+            web/e2e/artifacts/
+            web/e2e/baselines/
+          if-no-files-found: ignore
       - name: Rebuild production web client
         working-directory: web
         run: npm run build
