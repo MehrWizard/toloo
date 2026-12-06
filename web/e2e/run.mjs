@@ -136,13 +136,13 @@ async function addDmContact(page, keys, name) {
     await page.clickText(".modal-panel button", "Start conversation");
     await page.wait(`!document.querySelector(".modal-panel")`, "DM modal closed");
     await page.wait(
-        `[...document.querySelectorAll(".dm-row-main .room-row-name")].some((node) => node.textContent === ${JSON.stringify(name)})`,
+        `[...document.querySelectorAll(".room-row-main .room-row-name")].some((node) => node.textContent === ${JSON.stringify(name)})`,
         "DM row",
     );
 }
 
 async function openDm(page, name) {
-    await page.clickText(".dm-row-main", name);
+    await page.clickText(".room-row-main", name);
     await page.wait(
         `!!document.querySelector('[aria-label="Private message"]')`,
         "DM composer",
