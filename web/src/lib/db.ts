@@ -121,6 +121,29 @@ export async function deleteVault(): Promise<void> {
     await transactionDone(tx);
 }
 
+export async function getDeviceKey(): Promise<string | undefined> {
+    const db = await openDb();
+    const tx = db.transaction(KV, "readonly");
+    const result = await requestResult<{ key: string; value: string } | undefined>(
+        tx.objectStore(KV).get("deviceKey"),
+    );
+    return result?.value;
+}
+
+export async function saveDeviceKey(key: string): Promise<void> {
+    const db = await openDb();
+    const tx = db.transaction(KV, "readwrite");
+    tx.objectStore(KV).put({ key: "deviceKey", value: key });
+    await transactionDone(tx);
+}
+
+export async function deleteDeviceKey(): Promise<void> {
+    const db = await openDb();
+    const tx = db.transaction(KV, "readwrite");
+    tx.objectStore(KV).delete("deviceKey");
+    await transactionDone(tx);
+}
+
 export async function deleteIdentity(): Promise<void> {
     const db = await openDb();
     const tx = db.transaction(KV, "readwrite");

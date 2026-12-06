@@ -358,6 +358,7 @@ export function createTolooClient() {
         null,
     );
     const [lockError, setLockError] = createSignal("");
+    const [vaultAuto, setVaultAuto] = createSignal(true);
     const [relays, setRelays] = createSignal<RelayRecord[]>([]);
     const [rooms, setRooms] = createSignal<RoomRecord[]>([]);
     const [roomSummaries, setRoomSummaries] = createSignal<
@@ -527,16 +528,30 @@ export function createTolooClient() {
         });
     }
 
+    function newDeviceKey(): string {
+        return bytesToBase64url(crypto.getRandomValues(new Uint8Array(32)));
+    }
+
+    async function deviceVaultKey(): Promise<string> {
+        const stored = await db.getDeviceKey();
+        if (stored) return stored;
+        const key = newDeviceKey();
+        await db.saveDeviceKey(key);
+        return key;
+    }
+
     async function persistVault(): Promise<void> {
         const current = identity();
         if (!current) return;
-        if (!vaultPassphrase) {
+        const passphrase = vaultAuto()
+            ? await deviceVaultKey()
+            : vaultPassphrase;
+        if (!passphrase) {
             throw new Error("Unlock the local vault first.");
         }
+        vaultPassphrase = passphrase;
         const keys = Object.fromEntries(roomKeys);
-        await db.saveVault(
-            await encryptVault(current, keys, vaultPassphrase),
-        );
+        await db.saveVault(await encryptVault(current, keys, passphrase));
     }
 
     async function applyLoadedRooms(
@@ -556,6 +571,7 @@ export function createTolooClient() {
     async function load(): Promise<void> {
         const [
             vault,
+            deviceKey,
             legacyIdentity,
             savedRelays,
             savedRooms,
@@ -564,6 +580,7 @@ export function createTolooClient() {
             savedDmReads,
         ] = await Promise.all([
             db.getVault(),
+            db.getDeviceKey(),
             db.getIdentity(),
             db.listRelays(),
             db.listRooms(),
@@ -576,10 +593,37 @@ export function createTolooClient() {
         setDmContacts(savedContacts ?? []);
         dmReadMarks = savedDmReads ?? {};
         if (vault) {
+            if (deviceKey) {
+                try {
+                    const payload = await decryptVault(vault, deviceKey);
+                    vaultPassphrase = deviceKey;
+                    setVaultAuto(true);
+                    roomKeys.clear();
+                    for (const [pub, key] of Object.entries(payload.roomKeys)) {
+                        roomKeys.set(pub, key);
+                    }
+                    setIdentity(payload.identity);
+                    resetDmState();
+                    for (const room of savedRooms) {
+                        if (room.roomIdentity) await db.saveRoom(room);
+                    }
+                    await db.deleteIdentity();
+                    setLocked(false);
+                    setLockMode(null);
+                    const active = await db.getSetting<string>("activeRoom");
+                    await applyLoadedRooms(savedRooms, active || undefined);
+                    await refreshDms();
+                    setInitialized(true);
+                    return;
+                } catch {
+                    // Fall through to the passphrase lock screen.
+                }
+            }
             for (const room of savedRooms) {
                 if (room.roomIdentity) await db.saveRoom(room);
             }
             await db.deleteIdentity();
+            setVaultAuto(false);
             setLockMode("unlock");
             setLocked(true);
             setInitialized(true);
@@ -593,11 +637,22 @@ export function createTolooClient() {
                     roomKeys.set(room.pub, room.roomIdentity);
                 }
             }
-            setLockMode("setup");
-            setLocked(true);
+            vaultPassphrase = await deviceVaultKey();
+            setVaultAuto(true);
+            await persistVault();
+            await db.deleteIdentity();
+            for (const room of savedRooms) await db.saveRoom(room);
+            pendingRooms = [];
+            setLocked(false);
+            setLockMode(null);
+            const active = await db.getSetting<string>("activeRoom");
+            await applyLoadedRooms(savedRooms, active || undefined);
+            await refreshDms();
             setInitialized(true);
             return;
         }
+        vaultPassphrase = null;
+        setVaultAuto(true);
         const active = await db.getSetting<string>("activeRoom");
         await applyLoadedRooms(savedRooms, active || undefined);
         await refreshDms();
@@ -611,6 +666,8 @@ export function createTolooClient() {
             if (!blob) throw new Error("No local vault exists.");
             const payload = await decryptVault(blob, passphrase);
             vaultPassphrase = passphrase;
+            setVaultAuto(false);
+            await db.deleteDeviceKey();
             roomKeys.clear();
             for (const [pub, key] of Object.entries(payload.roomKeys)) {
                 roomKeys.set(pub, key);
@@ -646,7 +703,9 @@ export function createTolooClient() {
                 }
             }
             vaultPassphrase = passphrase;
+            setVaultAuto(false);
             await persistVault();
+            await db.deleteDeviceKey();
             await db.deleteIdentity();
             for (const room of records) await db.saveRoom(room);
             pendingRooms = [];
@@ -665,16 +724,40 @@ export function createTolooClient() {
     async function installIdentity(next: Identity): Promise<Identity> {
         setIdentity(next);
         resetDmState();
-        if (vaultPassphrase) {
-            await persistVault();
-            pendingRooms = [];
-            return next;
+        if (!vaultPassphrase) {
+            vaultPassphrase = await deviceVaultKey();
+            setVaultAuto(true);
         }
-        pendingRooms = rooms();
-        setLockMode("setup");
-        setLocked(true);
+        await persistVault();
+        pendingRooms = [];
+        setLocked(false);
+        setLockMode(null);
         setInitialized(true);
         return next;
+    }
+
+    async function enableVaultPassphrase(passphrase: string): Promise<void> {
+        if (!passphrase.trim()) throw new Error("Enter a passphrase.");
+        if (!identity()) throw new Error("Create or restore an identity first.");
+        vaultPassphrase = passphrase;
+        setVaultAuto(false);
+        try {
+            await persistVault();
+            await db.deleteDeviceKey();
+        } catch (error) {
+            setVaultAuto(true);
+            vaultPassphrase = await deviceVaultKey();
+            throw error;
+        }
+    }
+
+    async function removeVaultPassphrase(): Promise<void> {
+        if (!identity()) throw new Error("Create or restore an identity first.");
+        const key = newDeviceKey();
+        vaultPassphrase = key;
+        setVaultAuto(true);
+        await db.saveDeviceKey(key);
+        await persistVault();
     }
 
     async function createIdentity(): Promise<Identity> {
@@ -1965,12 +2048,14 @@ export function createTolooClient() {
 
     async function removeIdentity(): Promise<void> {
         await db.deleteVault();
+        await db.deleteDeviceKey();
         await db.deleteIdentity();
         roomKeys.clear();
         roomCursors.clear();
         backgroundRoomIndex = 0;
         pendingRooms = [];
         vaultPassphrase = null;
+        setVaultAuto(true);
         setIdentity(null);
         resetDmState();
         setLocked(false);
@@ -2377,6 +2462,7 @@ export function createTolooClient() {
         locked,
         lockMode,
         lockError,
+        vaultAuto,
         identity,
         relays,
         rooms,
@@ -2405,6 +2491,8 @@ export function createTolooClient() {
         load,
         unlockVault,
         setupVault,
+        enableVaultPassphrase,
+        removeVaultPassphrase,
         createIdentity,
         restoreIdentity,
         restoreIdentityJson,

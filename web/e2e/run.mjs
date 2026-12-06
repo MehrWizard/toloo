@@ -15,7 +15,6 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../..");
 const distDir = path.join(repoRoot, "web", "dist");
 const INDEX = path.join(distDir, "index.html");
-const PASSPHRASE = "toloo-e2e-passphrase";
 const ROOM = "E2E Room";
 const ALICE_TEXT = "Hello from Alice";
 const BOB_TEXT = "Hello from Bob";
@@ -39,21 +38,11 @@ async function setupClient(page, relayUrl) {
     await page.click('[aria-label="Identity and settings"]');
     await page.wait(`!!document.querySelector(".modal-panel")`, "settings");
     await page.clickText(".modal-panel button", "Create identity");
-    await page.wait(`!!document.querySelector(".lock-screen")`, "vault setup");
-    await page.setValue(
-        '.lock-screen input[placeholder="Passphrase"]',
-        PASSPHRASE,
-    );
-    await page.setValue(
-        '.lock-screen input[placeholder="Confirm passphrase"]',
-        PASSPHRASE,
-    );
+    await page.wait(`!document.querySelector(".lock-screen")`, "device vault ready");
     await page.wait(
-        `!document.querySelector('.lock-screen button[type="submit"]')?.disabled`,
-        "vault submit enabled",
+        `document.querySelectorAll(".identity-key-block code").length === 2`,
+        "identity keys",
     );
-    await page.clickText(".lock-screen button", "Encrypt and continue");
-    await page.wait(`!document.querySelector(".lock-screen")`, "vault ready");
 
     await page.clickText(".settings-tabs button", "Relays");
     await page.setValue(".inline-form input", relayUrl);

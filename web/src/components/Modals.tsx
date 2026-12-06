@@ -35,6 +35,7 @@ export function SettingsModal(props: {
     const [encPriv, setEncPriv] = createSignal("");
     const [identityJson, setIdentityJson] = createSignal("");
     const [encryptedBlob, setEncryptedBlob] = createSignal("");
+    const [vaultPassphrase, setVaultPassphrase] = createSignal("");
     type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
     const [tab, setTab] = createSignal<SettingsTabId>(
         SETTINGS_TABS[0].id as SettingsTabId,
@@ -264,6 +265,66 @@ export function SettingsModal(props: {
                             <code>{identity()?.encPub}</code>
                         </label>
                     </Show>
+                </section>
+
+                <section
+                    class="settings-section"
+                    classList={{ active: tab() === "security" }}
+                >
+                    <h3>{sectionTitle("localVault")}</h3>
+                    <p class="help">
+                        {props.client.vaultAuto()
+                            ? "Encrypted with this device's key. No passphrase prompt."
+                            : "Protected by your passphrase."}
+                    </p>
+                    <Show when={identity()}>
+                        <Show
+                            when={props.client.vaultAuto()}
+                            fallback={
+                                <button
+                                    type="button"
+                                    class="ghost-button wide"
+                                    disabled={busy()}
+                                    onClick={() =>
+                                        void run(() =>
+                                            props.client.removeVaultPassphrase(),
+                                        )
+                                    }
+                                >
+                                    Remove passphrase
+                                </button>
+                            }
+                        >
+                            <input
+                                type="password"
+                                autocomplete="new-password"
+                                placeholder="New passphrase"
+                                value={vaultPassphrase()}
+                                onInput={(event) =>
+                                    setVaultPassphrase(event.currentTarget.value)
+                                }
+                            />
+                            <button
+                                type="button"
+                                class="primary-button wide"
+                                disabled={busy() || !vaultPassphrase()}
+                                onClick={() =>
+                                    void run(async () => {
+                                        await props.client.enableVaultPassphrase(
+                                            vaultPassphrase(),
+                                        );
+                                        setVaultPassphrase("");
+                                    })
+                                }
+                            >
+                                Set passphrase
+                            </button>
+                        </Show>
+                    </Show>
+                    <p class="help">
+                        The device key is stored in this browser profile. Set a
+                        passphrase to require it after a reload.
+                    </p>
                 </section>
 
                 <section

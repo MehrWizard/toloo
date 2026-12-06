@@ -50,6 +50,11 @@ export const SETTINGS_SECTIONS = [
         "tab": "identity"
     },
     {
+        "id": "localVault",
+        "title": "Local vault",
+        "tab": "security"
+    },
+    {
         "id": "encryptedIdentity",
         "title": "Encrypted identity",
         "tab": "security"

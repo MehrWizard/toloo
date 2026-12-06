@@ -346,7 +346,7 @@ export component SettingsSheet inherits Rectangle {
                 Divider {}
                 if root.has-identity : VerticalLayout {
                     spacing: 8px;
-                    FieldLabel { text: "LOCAL VAULT"; }
+                    FieldLabel { text: SettingsCopy.localVault; }
                     Text {
                         text: root.vault-auto
                             ? "Encrypted with this device's key. No passphrase prompt."
@@ -360,6 +360,7 @@ export component SettingsSheet inherits Rectangle {
                         TextField {
                             text <=> root.vault-passphrase;
                             placeholder: "New passphrase";
+                            password: true;
                         }
                         PrimaryButton {
                             text: "Set passphrase";
