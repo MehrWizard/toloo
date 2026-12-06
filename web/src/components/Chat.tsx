@@ -64,12 +64,13 @@ export function Chat(props: {
     const [emojiOpen, setEmojiOpen] = createSignal(false);
     const [emojiHeight, setEmojiHeight] = createSignal(300);
     const [selected, setSelected] = createSignal<string[]>([]);
-    let composerInput: HTMLInputElement | undefined;
+    let composerInput: HTMLTextAreaElement | undefined;
     let scrollArea: HTMLDivElement | undefined;
     let draftBeforeEdit = "";
     let longPressTimer: number | undefined;
     let longPressFired = false;
     let dragSelecting = false;
+    let dragAnchorEid = "";
     let dragLastEid = "";
     let dragClientX = 0;
     let dragClientY = 0;
@@ -312,10 +313,15 @@ export function Chat(props: {
             .elementFromPoint(dragClientX, dragClientY)
             ?.closest("[data-message-eid]") as HTMLElement | null;
         const eid = element?.dataset.messageEid;
-        if (eid && eid !== dragLastEid) {
-            dragLastEid = eid;
-            toggleSelected(eid);
-        }
+        if (!eid || eid === dragLastEid) return;
+        dragLastEid = eid;
+        const messages = props.client.messages();
+        const anchor = messages.findIndex((message) => message.eid === dragAnchorEid);
+        const current = messages.findIndex((message) => message.eid === eid);
+        if (anchor < 0 || current < 0) return;
+        const start = Math.min(anchor, current);
+        const end = Math.max(anchor, current);
+        setSelected(messages.slice(start, end + 1).map((message) => message.eid));
     }
 
     function autoScrollLoop(): void {
@@ -330,10 +336,9 @@ export function Chat(props: {
 
     function startDragSelection(eid: string): void {
         dragSelecting = true;
+        dragAnchorEid = eid;
         dragLastEid = eid;
-        setSelected((current) =>
-            current.includes(eid) ? current : [...current, eid],
-        );
+        setSelected([eid]);
     }
 
     function onDocumentPointerMove(event: PointerEvent): void {
@@ -473,6 +478,12 @@ export function Chat(props: {
         }
     }
 
+    function autoGrowComposer(): void {
+        if (!composerInput) return;
+        composerInput.style.height = "0px";
+        composerInput.style.height = `${Math.min(composerInput.scrollHeight, 132)}px`;
+    }
+
     function onDocumentKeyDown(event: KeyboardEvent): void {
         if (event.key !== "Escape") return;
         if (editing()) {
@@ -492,7 +503,13 @@ export function Chat(props: {
         document.addEventListener("pointermove", onDocumentPointerMove, true);
         document.addEventListener("pointerup", onDocumentPointerUp, true);
         document.addEventListener("pointercancel", onDocumentPointerUp, true);
+        const resizeObserver = new ResizeObserver(() => {
+            if (stickToBottom()) scrollToBottom();
+        });
+        if (scrollArea) resizeObserver.observe(scrollArea);
+        autoGrowComposer();
         onCleanup(() => {
+            resizeObserver.disconnect();
             window.visualViewport?.removeEventListener(
                 "resize",
                 rememberKeyboardHeight,
@@ -570,6 +587,11 @@ export function Chat(props: {
         scrollToBottom();
         markReadIfAtBottom();
     }
+
+    createEffect(() => {
+        draft();
+        queueMicrotask(autoGrowComposer);
+    });
 
     createEffect(() => {
         const key = props.client.activePub() ?? "";
@@ -1084,51 +1106,54 @@ export function Chat(props: {
                             }}
                             onSubmit={(event) => void send(event)}
                         >
-                            <button
-                                type="button"
-                                class="icon-button composer-emoji"
-                                classList={{ active: emojiOpen() }}
-                                aria-label="Emoji"
-                                aria-expanded={emojiOpen()}
-                                title="Emoji"
-                                onClick={toggleEmoji}
-                            >
-                                <EmojiIcon />
-                            </button>
-                            <input
-                                ref={composerInput}
-                                type="text"
-                                placeholder={
-                                    editing() ? "Edit message…" : "Message…"
-                                }
-                                aria-label={
-                                    editing() ? "Edit message" : "Message"
-                                }
-                                value={draft()}
-                                onFocus={() => setEmojiOpen(false)}
-                                onInput={(event) =>
-                                    setDraft(event.currentTarget.value)
-                                }
-                            />
-                            <button
-                                class="send-button"
-                                type="submit"
-                                aria-label={
-                                    editing() ? "Save edit" : "Send message"
-                                }
-                                disabled={
-                                    sending() ||
-                                    draft().trim().length === 0 ||
-                                    draft().trim() === editing()?.body
-                                }
-                            >
-                                <Show
-                                    when={editing()}
-                                    fallback={<SendIcon size={19} />}
+                            <div class="composer-bar">
+                                <button
+                                    type="button"
+                                    class="icon-button composer-emoji"
+                                    classList={{ active: emojiOpen() }}
+                                    aria-label="Emoji"
+                                    aria-expanded={emojiOpen()}
+                                    title="Emoji"
+                                    onClick={toggleEmoji}
                                 >
-                                    <CheckIcon size={19} />
-                                </Show>
-                            </button>
+                                    <EmojiIcon />
+                                </button>
+                                <textarea
+                                    ref={composerInput}
+                                    rows={1}
+                                    placeholder={
+                                        editing() ? "Edit message…" : "Message…"
+                                    }
+                                    aria-label={
+                                        editing() ? "Edit message" : "Message"
+                                    }
+                                    value={draft()}
+                                    onFocus={() => setEmojiOpen(false)}
+                                    onInput={(event) => {
+                                        setDraft(event.currentTarget.value);
+                                        autoGrowComposer();
+                                    }}
+                                />
+                                <button
+                                    class="send-button"
+                                    type="submit"
+                                    aria-label={
+                                        editing() ? "Save edit" : "Send message"
+                                    }
+                                    disabled={
+                                        sending() ||
+                                        draft().trim().length === 0 ||
+                                        draft().trim() === editing()?.body
+                                    }
+                                >
+                                    <Show
+                                        when={editing()}
+                                        fallback={<SendIcon size={19} />}
+                                    >
+                                        <CheckIcon size={19} />
+                                    </Show>
+                                </button>
+                            </div>
                         </form>
                         <Show when={emojiOpen()}>
                             <div

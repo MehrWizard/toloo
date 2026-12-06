@@ -33,7 +33,7 @@ export function DmThread(props: {
     const [emojiOpen, setEmojiOpen] = createSignal(false);
     const [emojiHeight, setEmojiHeight] = createSignal(300);
     let scrollArea: HTMLDivElement | undefined;
-    let composerInput: HTMLInputElement | undefined;
+    let composerInput: HTMLTextAreaElement | undefined;
     let previousCount = 0;
     let previousPeer = "";
 
@@ -97,6 +97,12 @@ export function DmThread(props: {
         scrollToBottom();
     }
 
+    function autoGrowComposer(): void {
+        if (!composerInput) return;
+        composerInput.style.height = "0px";
+        composerInput.style.height = `${Math.min(composerInput.scrollHeight, 132)}px`;
+    }
+
     function rememberKeyboardHeight(): void {
         const viewport = window.visualViewport;
         if (!viewport) return;
@@ -140,12 +146,23 @@ export function DmThread(props: {
 
     onMount(() => {
         window.visualViewport?.addEventListener("resize", rememberKeyboardHeight);
+        const resizeObserver = new ResizeObserver(() => {
+            if (stickToBottom()) scrollToBottom();
+        });
+        if (scrollArea) resizeObserver.observe(scrollArea);
+        autoGrowComposer();
+        onCleanup(() => {
+            resizeObserver.disconnect();
+            window.visualViewport?.removeEventListener(
+                "resize",
+                rememberKeyboardHeight,
+            );
+        });
     });
-    onCleanup(() => {
-        window.visualViewport?.removeEventListener(
-            "resize",
-            rememberKeyboardHeight,
-        );
+
+    createEffect(() => {
+        draft();
+        queueMicrotask(autoGrowComposer);
     });
 
     createEffect(() => {
@@ -317,35 +334,39 @@ export function DmThread(props: {
                 >
                     <LockIcon size={16} />
                 </span>
-                <button
-                    type="button"
-                    class="icon-button composer-emoji"
-                    classList={{ active: emojiOpen() }}
-                    aria-label="Emoji"
-                    aria-expanded={emojiOpen()}
-                    title="Emoji"
-                    onClick={toggleEmoji}
-                >
-                    <EmojiIcon />
-                </button>
-                <input
-                    ref={composerInput}
-                    type="text"
-                    placeholder="Encrypted message…"
-                    aria-label="Private message"
-                    value={draft()}
-                    onInput={(event) =>
-                        setDraft(event.currentTarget.value)
-                    }
-                />
-                <button
-                    class="send-button"
-                    type="submit"
-                    aria-label="Send private message"
-                    disabled={sending() || !draft().trim()}
-                >
-                    <SendIcon />
-                </button>
+                <div class="composer-bar">
+                    <button
+                        type="button"
+                        class="icon-button composer-emoji"
+                        classList={{ active: emojiOpen() }}
+                        aria-label="Emoji"
+                        aria-expanded={emojiOpen()}
+                        title="Emoji"
+                        onClick={toggleEmoji}
+                    >
+                        <EmojiIcon />
+                    </button>
+                    <textarea
+                        ref={composerInput}
+                        rows={1}
+                        placeholder="Encrypted message…"
+                        aria-label="Private message"
+                        value={draft()}
+                        onFocus={() => setEmojiOpen(false)}
+                        onInput={(event) => {
+                            setDraft(event.currentTarget.value);
+                            autoGrowComposer();
+                        }}
+                    />
+                    <button
+                        class="send-button"
+                        type="submit"
+                        aria-label="Send private message"
+                        disabled={sending() || !draft().trim()}
+                    >
+                        <SendIcon />
+                    </button>
+                </div>
             </form>
             <Show when={emojiOpen()}>
                 <div

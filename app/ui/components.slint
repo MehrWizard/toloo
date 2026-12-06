@@ -116,7 +116,7 @@ export component MessageGutter inherits Rectangle {
     in property <int> palette: 0;
     in property <bool> selected: false;
     in property <bool> selection-mode: false;
-    callback long-pressed();
+    callback long-pressed(length);
     callback toggle();
     callback drag(length);
     callback released();
@@ -162,7 +162,7 @@ export component MessageGutter inherits Rectangle {
             triggered => {
                 touch.long-fired = true;
                 touch.dragging = true;
-                root.long-pressed();
+                root.long-pressed(touch.absolute-position.y + touch.mouse-y);
             }
         }
 
@@ -246,6 +246,8 @@ export component TextField inherits Rectangle {
     in property <bool> rtl: false;
     in property <bool> password: false;
     in property <length> field-height: 40px;
+    in property <bool> multiline: false;
+    in property <length> max-field-height: 132px;
     in property <brush> fill: Theme.bg;
     in property <brush> stroke: Theme.border;
     in property <length> inset-x: 11px;
@@ -256,25 +258,32 @@ export component TextField inherits Rectangle {
     public function focus-field() { input.focus(); }
     public function clear-field-focus() { input.clear-focus(); }
 
-    height: field-height;
+    height: root.multiline
+        ? min(root.max-field-height,
+              max(root.field-height, input.preferred-height + 12px))
+        : root.field-height;
     border-radius: Theme.radius-sm;
     border-width: 1px;
     border-color: root.enabled ? root.stroke : Theme.surface-2;
     background: root.fill;
+    clip: true;
 
     input := TextInput {
         x: root.inset-x;
-        y: (parent.height - self.height) / 2;
+        y: root.multiline ? 6px : (parent.height - self.height) / 2;
         width: parent.width - 2 * root.inset-x;
-        height: parent.height - 8px;
+        height: root.multiline
+            ? max(root.field-height - 12px, input.preferred-height)
+            : parent.height - 8px;
         text <=> root.text;
         enabled: root.enabled;
         color: Theme.text;
         font-size: Theme.font-ui;
         input-type: root.password ? InputType.password : InputType.text;
-        single-line: true;
+        single-line: !root.multiline;
+        wrap: word-wrap;
         horizontal-alignment: root.rtl ? right : left;
-        vertical-alignment: center;
+        vertical-alignment: root.multiline ? top : center;
         selection-background-color: Theme.accent;
         selection-foreground-color: #1a0d08;
         edited => { root.edited(); }
@@ -282,13 +291,14 @@ export component TextField inherits Rectangle {
     }
     if root.text == "" : Text {
         x: root.inset-x;
-        y: (parent.height - self.height) / 2;
+        y: root.multiline ? 6px : (parent.height - self.height) / 2;
         width: parent.width - 2 * root.inset-x;
         text: root.placeholder;
         color: Theme.muted;
         font-size: Theme.font-ui;
+        wrap: word-wrap;
         horizontal-alignment: root.rtl ? right : left;
-        vertical-alignment: center;
+        vertical-alignment: root.multiline ? top : center;
     }
 }
 
