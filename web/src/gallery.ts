@@ -29,9 +29,18 @@ const emojis = [
     "💻", "📱", "📚", "💡", "🔒", "🔑", "🎁", "⭐",
 ];
 
-const emojiScene = new URLSearchParams(location.search).get("emoji") === "1";
+const params = new URLSearchParams(location.search);
+const emojiScene = params.get("emoji") === "1";
+const themes = ["ember", "midnight", "daylight", "forest", "plum", "rose"];
+const patterns = ["none", "dots", "grid", "waves"];
+const theme = themes.includes(params.get("theme") ?? "")
+    ? (params.get("theme") as string)
+    : "ember";
+const pattern = patterns.includes(params.get("pattern") ?? "")
+    ? (params.get("pattern") as string)
+    : "dots";
 
-document.documentElement.dataset.theme = "ember";
+document.documentElement.dataset.theme = theme;
 document.documentElement.dataset.motion = "reduced";
 
 const messages = `
@@ -138,7 +147,7 @@ document.getElementById("gallery")!.innerHTML = `
         <button type="button" class="sidebar-fab" aria-label="Start something new">${icon("plus", 22)}</button>
     </aside>
 
-    <section class="chat" data-pattern="dots">
+    <section class="chat" data-pattern="${pattern}">
         <header class="chat-head">
             ${avatar("#fb923c", 34)}
             <div class="chat-title">

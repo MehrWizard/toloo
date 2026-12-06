@@ -19,6 +19,14 @@ const artifacts = process.env.TOLOO_VISUAL_ARTIFACTS
 const scenes = [
     { name: "inbox", query: "" },
     { name: "emoji", query: "?emoji=1" },
+    { name: "theme-midnight", query: "?theme=midnight" },
+    { name: "theme-daylight", query: "?theme=daylight" },
+    { name: "theme-forest", query: "?theme=forest" },
+    { name: "theme-plum", query: "?theme=plum" },
+    { name: "theme-rose", query: "?theme=rose" },
+    { name: "pattern-grid", query: "?pattern=grid" },
+    { name: "pattern-waves", query: "?pattern=waves" },
+    { name: "pattern-plain", query: "?pattern=none" },
 ];
 
 async function capture(chromeBin, url, name) {
