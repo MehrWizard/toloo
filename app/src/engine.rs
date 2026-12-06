@@ -5199,6 +5199,7 @@ mod tests {
             scope: job.scope,
             results: vec![NetRelayResult {
                 relay: "test".to_owned(),
+                latency_ms: 12,
                 result: Ok(Vec::new()),
             }],
         });
@@ -5215,6 +5216,7 @@ mod tests {
             scope: job.scope,
             results: vec![NetRelayResult {
                 relay: "test".to_owned(),
+                latency_ms: 0,
                 result: Err("offline".to_owned()),
             }],
         });
