@@ -18,19 +18,29 @@ fi
 
 Xvfb "$display" -screen 0 1200x800x24 -ac >"$output/xvfb.log" 2>&1 &
 xvfb_pid=$!
+wm_pid=""
 app_pid=""
 cleanup() {
     if [[ -n "$app_pid" ]]; then
         kill "$app_pid" 2>/dev/null || true
         wait "$app_pid" 2>/dev/null || true
     fi
+    if [[ -n "$wm_pid" ]]; then
+        kill "$wm_pid" 2>/dev/null || true
+        wait "$wm_pid" 2>/dev/null || true
+    fi
     kill "$xvfb_pid" 2>/dev/null || true
     wait "$xvfb_pid" 2>/dev/null || true
 }
 trap cleanup EXIT
 sleep 1
-
 export DISPLAY="$display"
+
+if command -v openbox >/dev/null 2>&1; then
+    openbox --sm-disable >"$output/wm.log" 2>&1 &
+    wm_pid=$!
+    sleep 1
+fi
 export TOLOO_APP_DATA_DIR="$fixture"
 # The software backend avoids depending on a GPU in CI.
 export SLINT_BACKEND="${SLINT_BACKEND:-winit-software}"
@@ -45,7 +55,7 @@ for _ in $(seq 1 80); do
         cat "$output/app.log" >&2 || true
         exit 1
     fi
-    window="$(xdotool search --name "Toloo" 2>/dev/null | head -n 1 || true)"
+    window="$(xdotool search --onlyvisible --name "Toloo" 2>/dev/null | head -n 1 || true)"
     if [[ -n "$window" ]]; then
         break
     fi
@@ -57,18 +67,30 @@ if [[ -z "$window" ]]; then
     exit 1
 fi
 
+# Log geometry and map state before forcing the window into place.
+xdotool getwindowgeometry "$window" >"$output/window.txt" 2>&1 || true
+xwininfo -root -tree >"$output/tree.txt" 2>&1 || true
+xwininfo -id "$window" >>"$output/window.txt" 2>&1 || true
+xdotool windowmap "$window" 2>/dev/null || true
+xdotool windowraise "$window" 2>/dev/null || true
+xdotool windowsize "$window" 1120 760 2>/dev/null || true
+xdotool windowmove "$window" 40 20 2>/dev/null || true
+xdotool windowactivate "$window" 2>/dev/null || true
+
 # Give the first snapshot/theme application time to settle.
 sleep 2
-import -window root "$output/inbox.png"
+import -window "$window" "$output/inbox.png"
 identify -format '%w %h\n' "$output/inbox.png" | tee "$output/inbox.size"
-if [[ "$(identify -format '%w %h' "$output/inbox.png")" != "1200 800" ]]; then
-    echo "unexpected screenshot size" >&2
+# A solid-color capture compresses to a few hundred bytes; require real content.
+size=$(stat -c '%s' "$output/inbox.png")
+if [[ "$size" -lt 5000 ]]; then
+    echo "native screenshot looks blank ($size bytes)" >&2
     exit 1
 fi
 
 # The fixture selects the first room, so one capture already shows the chat.
-# Keep a second capture for review after the app has run a little longer.
 sleep 1
-import -window root "$output/inbox-settled.png"
+import -window "$window" "$output/inbox-settled.png"
+import -window root "$output/root.png" || true
 
 echo "captured $output/inbox.png"
