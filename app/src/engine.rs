@@ -1002,6 +1002,12 @@ impl Engine {
         if engine.config.active.is_none() {
             engine.config.active = engine.config.rooms.first().map(|room| room.pub_key.clone());
         }
+        if !engine.locked {
+            // Auto-unlocked vaults skip `unlock_config`, so populate DM
+            // previews and unread counts during startup as well.
+            engine.configure_room_retention();
+            engine.refresh_dms().ok();
+        }
         if !engine.locked && engine.config.has_secrets() && config_path.exists() {
             engine.save_config()?;
         }
@@ -5759,6 +5765,52 @@ mod tests {
         engine.select_room(&room.pub_key).unwrap();
         engine.save_config().unwrap();
         toloo_core::fixtures::clear_fixture_clock();
+    }
+
+    #[test]
+    fn dm_previews_populate_after_reload() {
+        let (mut engine, dir) = temp_engine();
+        engine.vault_auto = true;
+        engine.handle(Command::CreateIdentity).unwrap();
+        let me = engine.config.identity.clone().unwrap();
+        let (peer_sig, peer_sig_seed) = ed25519_generate();
+        let (peer_enc, peer_enc_seed) = x25519_generate();
+        let peer = LocalNode {
+            sig: Keypair {
+                pub_key: base64url::encode(&peer_sig),
+                priv_key: base64url::encode(&peer_sig_seed),
+            },
+            enc: Keypair {
+                pub_key: base64url::encode(&peer_enc),
+                priv_key: base64url::encode(&peer_enc_seed),
+            },
+        };
+        engine.config.dm_contacts.push(DmContactConfig {
+            sig_pub: peer.sig.pub_key.clone(),
+            enc_pub: peer.enc.pub_key.clone(),
+            name: "Mira".to_owned(),
+        });
+        let message = toloo_lib::events::make_private_message(
+            &peer,
+            &me.sig.pub_key,
+            &me.enc.pub_key,
+            "hello after reload",
+            vec![],
+        )
+        .unwrap();
+        engine.pool.put(&message).unwrap();
+        engine.refresh_dms().unwrap();
+        engine.save_config().unwrap();
+        drop(engine);
+
+        let mut reloaded = Engine::load(dir.clone(), None).unwrap();
+        assert!(!reloaded.locked, "auto key should unlock the fixture vault");
+        let snapshot = reloaded.snapshot();
+        let dm = snapshot.dm_rows.first().expect("DM row");
+        assert_eq!(dm.preview, "hello after reload");
+        assert_eq!(dm.unread, 1);
+        drop(reloaded);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

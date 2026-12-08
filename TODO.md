@@ -33,8 +33,8 @@ git. Current remaining work, in priority order:
 - [x] Native Xvfb UI smoke: the seeded fixture launches with the software
       backend and uploads screenshots/logs from CI.
 - [x] Native pixel baseline for the deterministic inbox fixture.
-- [ ] The deterministic fixture's DM row renders without a preview even though
-      private messages are seeded; investigate DM preview population.
+- [x] DM previews/unread now populate after auto-unlocked reload; the fixture
+      baseline will show the seeded DM preview.
 - [ ] Native screenshots beyond the inbox scene and multiple native themes.
 - [ ] Real-device animation/IME checks remain open.
 
