@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Launch the native app in a virtual X server and capture the UI.
-# Requires: Xvfb, xdotool, ImageMagick (import), and a built target/debug/toloo-app.
+# Requires: Xvfb, xdotool, xrefresh, ImageMagick (import), Openbox, and a
+# built target/debug/toloo-app.
 set -euo pipefail
 
 fixture="${1:?usage: ui-smoke.sh <fixture-dir> <output-dir> [display]}"
@@ -21,19 +22,18 @@ xvfb_pid=$!
 wm_pid=""
 app_pid=""
 cleanup() {
-    if [[ -n "$app_pid" ]]; then
-        kill "$app_pid" 2>/dev/null || true
-        wait "$app_pid" 2>/dev/null || true
-    fi
-    if [[ -n "$wm_pid" ]]; then
-        kill "$wm_pid" 2>/dev/null || true
-        wait "$wm_pid" 2>/dev/null || true
-    fi
+    for pid in "$app_pid" "$wm_pid"; do
+        if [[ -n "$pid" ]]; then
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+        fi
+    done
     kill "$xvfb_pid" 2>/dev/null || true
     wait "$xvfb_pid" 2>/dev/null || true
 }
 trap cleanup EXIT
 sleep 1
+
 export DISPLAY="$display"
 
 if command -v openbox >/dev/null 2>&1; then
@@ -41,56 +41,82 @@ if command -v openbox >/dev/null 2>&1; then
     wm_pid=$!
     sleep 1
 fi
-export TOLOO_APP_DATA_DIR="$fixture"
-# The software backend avoids depending on a GPU in CI.
-export SLINT_BACKEND="${SLINT_BACKEND:-winit-software}"
 
-"$app_bin" >"$output/app.log" 2>&1 &
-app_pid=$!
+capture_with() {
+    local backend="$1"
+    local attempt="$output/$backend"
+    mkdir -p "$attempt"
 
-window=""
-for _ in $(seq 1 80); do
-    if ! kill -0 "$app_pid" 2>/dev/null; then
-        echo "native app exited before opening a window" >&2
-        cat "$output/app.log" >&2 || true
-        exit 1
+    echo "trying backend $backend"
+    SLINT_BACKEND="$backend" LIBGL_ALWAYS_SOFTWARE=1 \
+        "$app_bin" >"$attempt/app.log" 2>&1 &
+    app_pid=$!
+
+    local window=""
+    for _ in $(seq 1 80); do
+        if ! kill -0 "$app_pid" 2>/dev/null; then
+            echo "app exited with $backend" >&2
+            cat "$attempt/app.log" >&2 || true
+            return 1
+        fi
+        window="$(xdotool search --onlyvisible --name "Toloo" 2>/dev/null | head -n 1 || true)"
+        if [[ -n "$window" ]]; then
+            break
+        fi
+        sleep 0.25
+    done
+    if [[ -z "$window" ]]; then
+        echo "no visible window with $backend" >&2
+        cat "$attempt/app.log" >&2 || true
+        kill "$app_pid" 2>/dev/null || true
+        wait "$app_pid" 2>/dev/null || true
+        app_pid=""
+        return 1
     fi
-    window="$(xdotool search --onlyvisible --name "Toloo" 2>/dev/null | head -n 1 || true)"
-    if [[ -n "$window" ]]; then
-        break
+
+    xdotool getwindowgeometry "$window" >"$attempt/window.txt" 2>&1 || true
+    xwininfo -root -tree >"$attempt/tree.txt" 2>&1 || true
+    xwininfo -id "$window" >>"$attempt/window.txt" 2>&1 || true
+    xdotool windowmap "$window" 2>/dev/null || true
+    xdotool windowraise "$window" 2>/dev/null || true
+
+    sleep 3
+    xrefresh -display "$display" >/dev/null 2>&1 || true
+    sleep 1
+    import -window "$window" "$attempt/window.png"
+    import -window root "$attempt/root.png" 2>/dev/null || true
+    xwd -root -silent -out "$attempt/root.xwd" 2>/dev/null || true
+
+    local size
+    size=$(stat -c '%s' "$attempt/window.png")
+    echo "$backend screenshot: $size bytes"
+    if [[ "$size" -ge 5000 ]]; then
+        cp "$attempt/window.png" "$output/inbox.png"
+        identify -format '%w %h\n' "$output/inbox.png" | tee "$output/inbox.size"
+        sleep 1
+        import -window "$window" "$output/inbox-settled.png"
+        return 0
     fi
-    sleep 0.25
+
+    kill "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    app_pid=""
+    return 1
+}
+
+if capture_with "winit-software"; then
+    echo "captured $output/inbox.png with winit-software"
+    exit 0
+fi
+if capture_with "winit"; then
+    echo "captured $output/inbox.png with winit"
+    exit 0
+fi
+
+echo "could not capture a non-blank native screenshot" >&2
+for log in "$output"/*/app.log; do
+    [[ -f "$log" ]] || continue
+    echo "--- $log" >&2
+    cat "$log" >&2 || true
 done
-if [[ -z "$window" ]]; then
-    echo "timed out waiting for the Toloo window" >&2
-    cat "$output/app.log" >&2 || true
-    exit 1
-fi
-
-# Log geometry and map state before forcing the window into place.
-xdotool getwindowgeometry "$window" >"$output/window.txt" 2>&1 || true
-xwininfo -root -tree >"$output/tree.txt" 2>&1 || true
-xwininfo -id "$window" >>"$output/window.txt" 2>&1 || true
-xdotool windowmap "$window" 2>/dev/null || true
-xdotool windowraise "$window" 2>/dev/null || true
-xdotool windowsize "$window" 1120 760 2>/dev/null || true
-xdotool windowmove "$window" 40 20 2>/dev/null || true
-xdotool windowactivate "$window" 2>/dev/null || true
-
-# Give the first snapshot/theme application time to settle.
-sleep 2
-import -window "$window" "$output/inbox.png"
-identify -format '%w %h\n' "$output/inbox.png" | tee "$output/inbox.size"
-# A solid-color capture compresses to a few hundred bytes; require real content.
-size=$(stat -c '%s' "$output/inbox.png")
-if [[ "$size" -lt 5000 ]]; then
-    echo "native screenshot looks blank ($size bytes)" >&2
-    exit 1
-fi
-
-# The fixture selects the first room, so one capture already shows the chat.
-sleep 1
-import -window "$window" "$output/inbox-settled.png"
-import -window root "$output/root.png" || true
-
-echo "captured $output/inbox.png"
+exit 1
