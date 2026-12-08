@@ -114,6 +114,20 @@ release permissions for the app, and store the downloaded JSON key as the
 
 ## Tests
 
+The `App → Native UI smoke (Xvfb)` CI job seeds the ignored
+`seed_ui_fixture` vault, launches the software-rendered Slint app in a virtual
+X server, and uploads screenshots plus logs. Run it locally with:
+
+```sh
+cargo build -p toloo-app
+TOLOO_SEED_DIR=/tmp/toloo-ui \
+  cargo test -p toloo-app seed_ui_fixture -- --ignored --nocapture
+bash app/scripts/ui-smoke.sh /tmp/toloo-ui /tmp/toloo-ui-shots
+```
+
+Screenshots are review artifacts; native pixel baselines are still open.
+
+
 ```sh
 cargo test -p toloo-app
 # Optional live relay transport test:

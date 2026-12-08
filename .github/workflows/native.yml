@@ -28,6 +28,39 @@ jobs:
       - name: Test native engine and UI crate
         run: cargo test -p toloo-app
 
+  ui-smoke:
+    name: Native UI smoke (Xvfb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: native-ui-smoke
+      - name: Install UI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libgl1-mesa-dev \
+            xvfb xdotool imagemagick fonts-noto-color-emoji
+      - name: Build app and seed the fixture vault
+        run: |
+          cargo build -p toloo-app
+          TOLOO_SEED_DIR="$RUNNER_TEMP/toloo-ui" \
+            cargo test -p toloo-app seed_ui_fixture -- --ignored --nocapture
+      - name: Capture the native UI
+        run: |
+          bash app/scripts/ui-smoke.sh \
+            "$RUNNER_TEMP/toloo-ui" "$RUNNER_TEMP/toloo-ui-shots"
+      - name: Upload native screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toloo-native-ui
+          path: ${{ runner.temp }}/toloo-ui-shots/
+          if-no-files-found: ignore
+
   desktop:
     name: Build app (${{ matrix.artifact }})
     runs-on: ${{ matrix.os }}

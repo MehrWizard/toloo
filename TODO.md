@@ -19,6 +19,9 @@ git. Current remaining work, in priority order:
 - [x] Mini Apps uses a centered apps icon instead of the off-center logo mark.
 - [x] Deterministic UI fixture and pixel baselines for inbox, emoji, all six
       themes, and all four backgrounds in CI (0.15% budget).
+- [x] Native Xvfb UI smoke: the seeded fixture launches with the software
+      backend and uploads screenshots/logs from CI.
+- [ ] Native pixel baselines (screenshots are currently review artifacts).
 - [ ] Real-device animation/IME checks remain open.
 
 ## 0.2.0 UI foundation

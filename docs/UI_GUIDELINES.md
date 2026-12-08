@@ -110,14 +110,20 @@ contract.
   missing baselines, which must be reviewed and committed.
 - **Screenshots**: set `TOLOO_E2E_ARTIFACTS=/path` to capture `inbox.png` and
   `chat.png` from the E2E run for visual review.
+- **Native smoke**: `App → Native UI smoke (Xvfb)` seeds the fixture vault,
+  launches the Slint app with `SLINT_BACKEND=winit-software`, and uploads
+  `inbox.png`, `inbox-settled.png`, and `app.log`. This is a review artifact,
+  not a pixel gate yet.
 - **Reduced motion**: the E2E toggles the appearance setting and asserts the
   document attribute; the CSS test asserts both the explicit and system
   overrides exist.
 
 ## What is not automated yet
 
-- Pixel baselines for the native client and every theme/background matrix.
-  The web fixture currently gates the default inbox and emoji scenes.
+- Pixel baselines for the native client. The Xvfb job captures screenshots
+  for review, but native content still contains random identities and
+  timestamps, so a stable fixture and masking strategy are required before it
+  can gate.
 - Real Android IME animation frames and OEM keyboard transitions. Emulator
   coverage verifies layout and focus, not vendor animation quirks.
 - GPU-driven frame pacing and 60 fps guarantees on low-end hardware.
