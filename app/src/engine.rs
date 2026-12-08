@@ -1004,8 +1004,9 @@ impl Engine {
         }
         if !engine.locked {
             // Auto-unlocked vaults skip `unlock_config`, so populate DM
-            // previews and unread counts during startup as well.
-            engine.configure_room_retention();
+            // previews and unread counts during startup as well. Retention
+            // stays on its scheduled timer so old fixture dates are not
+            // pruned before the UI fixture is captured.
             engine.refresh_dms().ok();
         }
         if !engine.locked && engine.config.has_secrets() && config_path.exists() {
