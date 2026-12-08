@@ -33,6 +33,9 @@ git. Current remaining work, in priority order:
 - [x] Native Xvfb UI smoke: the seeded fixture launches with the software
       backend and uploads screenshots/logs from CI.
 - [x] Native pixel baseline for the deterministic inbox fixture.
+- [ ] The deterministic fixture's DM row renders without a preview even though
+      private messages are seeded; investigate DM preview population.
+- [ ] Native screenshots beyond the inbox scene and multiple native themes.
 - [ ] Real-device animation/IME checks remain open.
 
 ## 0.2.0 UI foundation
@@ -58,8 +61,8 @@ git. Current remaining work, in priority order:
       safety), browser E2E for the inbox shell/appearance/message menu, and
       optional E2E screenshots via `TOLOO_E2E_ARTIFACTS`.
 - [x] Pixel-diff baselines for the deterministic web fixture across all six
-      themes and four chat backgrounds; the baseline is a gate. Native
-      baselines and real-device motion/IME frame checks remain open.
+      themes and four chat backgrounds, plus the deterministic native inbox;
+      all are gates. Real-device motion/IME frame checks remain open.
 
 ## Documentation & repository hygiene
 
