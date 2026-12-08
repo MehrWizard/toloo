@@ -466,7 +466,7 @@ export component ChatPane inherits Rectangle {
                                         color: Theme.muted;
                                         font-size: Theme.font-xs;
                                     }
-                                    Text {
+                                    if message.mine : Text {
                                         text: message.status;
                                         color: message.status == "failed" ? Theme.danger
                                             : message.status == "sent" ? Theme.success : Theme.warn;
