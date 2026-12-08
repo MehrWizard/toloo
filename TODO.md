@@ -4,6 +4,16 @@ The original spec-gap tracker (Feb 2026) is retired; all Relay-conformance
 gaps it tracked were implemented or consciously removed. History lives in
 git. Current remaining work, in priority order:
 
+## 0.2.2 Native smoke follow-up
+
+- [x] Native Xvfb UI smoke with a seeded fixture vault, visible-window check,
+      non-blank capture requirement, software/OpenGL fallback, and uploaded
+      screenshots plus logs.
+- [x] Fixed delivery state leaking onto peer messages (only own messages show
+      `sent`/`failed`).
+- [ ] Native pixel baselines: the fixture still has random identity keys and
+      wall-clock timestamps, so screenshots remain review artifacts.
+
 ## 0.2.1 UI polish
 
 - [x] Emoji: 470+ entries, multilingual aliases (fa/ar/es/fr/de), unit-tested
