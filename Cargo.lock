@@ -7446,6 +7446,7 @@ dependencies = [
  "slint-build",
  "tauri-winrt-notification",
  "tokio",
+ "toloo-core",
  "toloo-lib",
 ]
 
