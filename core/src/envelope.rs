@@ -596,6 +596,10 @@ fn chain_outer_to_inner(env: &Envelope) -> Vec<&Envelope> {
 }
 
 pub(crate) fn now_ms() -> Result<u64> {
+    #[cfg(feature = "fixtures")]
+    if let Some(timestamp) = crate::fixtures::fixture_clock_next() {
+        return Ok(timestamp);
+    }
     let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| anyhow!("system clock is before Unix epoch"))?;

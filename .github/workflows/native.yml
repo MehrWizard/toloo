@@ -48,18 +48,26 @@ jobs:
       - name: Build app and seed the fixture vault
         run: |
           cargo build -p toloo-app
+          rm -rf "$RUNNER_TEMP/toloo-ui"
           TOLOO_SEED_DIR="$RUNNER_TEMP/toloo-ui" \
-            cargo test -p toloo-app seed_ui_fixture -- --ignored --nocapture
+            cargo test -p toloo-app seed_ui_fixture_deterministic -- --ignored --nocapture
       - name: Capture the native UI
         run: |
           bash app/scripts/ui-smoke.sh \
             "$RUNNER_TEMP/toloo-ui" "$RUNNER_TEMP/toloo-ui-shots"
+      - name: Native visual baseline
+        run: |
+          node app/scripts/native-baseline.mjs \
+            "$RUNNER_TEMP/toloo-ui-shots/inbox.png" \
+            "$RUNNER_TEMP/toloo-ui-shots"
       - name: Upload native screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: toloo-native-ui
-          path: ${{ runner.temp }}/toloo-ui-shots/
+          path: |
+            ${{ runner.temp }}/toloo-ui-shots/
+            app/tests/baselines/
           if-no-files-found: ignore
 
   desktop:

@@ -1,11 +1,36 @@
 //! Shared test fixtures. Compiled only for tests within this crate.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
 use serde_json::json;
 
 use crate::base64url;
 use crate::crypto::{ed25519_generate, x25519_generate};
 use crate::envelope::sign_envelope;
 use crate::types::{DatumBody, Envelope, Keypair, LocalNode, LocalRoom};
+
+static FIXTURE_CLOCK_ON: AtomicBool = AtomicBool::new(false);
+static FIXTURE_CLOCK_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Make every envelope timestamp deterministic, stepping by one second.
+/// Used by cross-crate UI fixtures so screenshots do not depend on wall time.
+pub fn set_fixture_clock(base_ms: u64) {
+    FIXTURE_CLOCK_MS.store(base_ms, Ordering::SeqCst);
+    FIXTURE_CLOCK_ON.store(true, Ordering::SeqCst);
+}
+
+/// Disable the fixture clock and return to the system clock.
+pub fn clear_fixture_clock() {
+    FIXTURE_CLOCK_ON.store(false, Ordering::SeqCst);
+}
+
+/// Next fixture timestamp, if the deterministic clock is enabled.
+pub fn fixture_clock_next() -> Option<u64> {
+    if !FIXTURE_CLOCK_ON.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(FIXTURE_CLOCK_MS.fetch_add(1_000, Ordering::Relaxed))
+}
 
 /// A fresh node with random signing + encryption keypairs.
 pub fn mk_node() -> LocalNode {

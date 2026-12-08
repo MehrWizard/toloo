@@ -5648,6 +5648,120 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "deterministic UI fixture seeder; set TOLOO_SEED_DIR to a fresh directory"]
+    fn seed_ui_fixture_deterministic() {
+        use toloo_core::fixtures::set_fixture_clock;
+
+        let dir = std::env::var_os("TOLOO_SEED_DIR")
+            .map(PathBuf::from)
+            .expect("TOLOO_SEED_DIR");
+        // 2025-12-01T00:00:00Z; events step one second apart.
+        set_fixture_clock(1_764_547_200_000);
+        let mut engine = Engine::load(dir.clone(), None).unwrap();
+        engine.passphrase = Some("fixture passphrase".to_owned());
+
+        let seed = |byte: u8| [byte; 32];
+        let b64 = |bytes: &[u8]| base64url::encode(bytes);
+        let sig_seed = seed(0x11);
+        let enc_seed = seed(0x22);
+        if engine.config.identity.is_none() {
+            engine
+                .restore_identity(&b64(&sig_seed), &b64(&enc_seed))
+                .unwrap();
+        }
+
+        let peer_sig_seed = seed(0x33);
+        let peer_enc_seed = seed(0x44);
+        let peer_sig_pub = ed25519_pub_from_seed(&peer_sig_seed).unwrap();
+        let peer_enc_pub = x25519_pub_from_seed(&peer_enc_seed);
+        let peer = LocalNode {
+            sig: Keypair {
+                pub_key: b64(&peer_sig_pub),
+                priv_key: b64(&peer_sig_seed),
+            },
+            enc: Keypair {
+                pub_key: b64(&peer_enc_pub),
+                priv_key: b64(&peer_enc_seed),
+            },
+        };
+
+        let room_key = |byte: u8, name: &str| {
+            let seed = seed(byte);
+            let public = ed25519_pub_from_seed(&seed).unwrap();
+            RoomConfig {
+                pub_key: b64(&public),
+                name: name.to_owned(),
+                room_identity: Some(LocalRoom {
+                    sig: Keypair {
+                        pub_key: b64(&public),
+                        priv_key: b64(&seed),
+                    },
+                }),
+                room_create: None,
+            }
+        };
+        if engine.config.rooms.is_empty() {
+            engine.config.rooms.push(room_key(0x55, "Fireflies"));
+            engine.config.rooms.push(room_key(0x66, "Night Shift"));
+        }
+        let room = engine.config.rooms[0].clone();
+        let room_identity = room.room_identity.clone().unwrap();
+
+        let me = engine.config.identity.clone().expect("fixture identity");
+        engine.config.dm_contacts.push(DmContactConfig {
+            sig_pub: peer.sig.pub_key.clone(),
+            enc_pub: peer.enc.pub_key.clone(),
+            name: "Mira".to_owned(),
+        });
+        for (incoming, body) in [
+            (true, "Are you on the encrypted line?"),
+            (false, "Yes. Nobody else can read this."),
+            (true, "Good. Keep the relay quiet."),
+        ] {
+            let message = if incoming {
+                toloo_lib::events::make_private_message(
+                    &peer,
+                    &me.sig.pub_key,
+                    &me.enc.pub_key,
+                    body,
+                    vec![],
+                )
+            } else {
+                toloo_lib::events::make_private_message(
+                    &me,
+                    &peer.sig.pub_key,
+                    &peer.enc.pub_key,
+                    body,
+                    vec![],
+                )
+            }
+            .unwrap();
+            engine.pool.put(&message).unwrap();
+        }
+        engine.refresh_dms().unwrap();
+
+        for body in [
+            "The signal is clean tonight.",
+            "Relay hops look stable from here.",
+            "Meet at the usual channel after dark.",
+        ] {
+            let draft = make_room_message(&peer, &room.pub_key, 1, body, vec![]).unwrap();
+            let timestamp = draft.d.ts;
+            let commit = wrap_commit(draft, &room_identity, timestamp).unwrap();
+            engine.pool.put(&commit).unwrap();
+        }
+
+        engine.config.theme = "ember".to_owned();
+        engine.config.chat_pattern = "dots".to_owned();
+        engine.config.animations = false;
+        engine.config.rtl = false;
+        engine.config.notifications = false;
+        engine.select_room(&room.pub_key).unwrap();
+        engine.save_config().unwrap();
+        toloo_core::fixtures::clear_fixture_clock();
+    }
+
+    #[test]
     fn searches_rooms_by_name() {
         let (mut engine, dir) = temp_engine();
         engine.handle(Command::CreateIdentity).unwrap();

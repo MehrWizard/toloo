@@ -14,6 +14,9 @@ crate-type = ["cdylib", "rlib"]
 name = "toloo-app"
 path = "src/main.rs"
 
+[dev-dependencies]
+toloo-core = { path = "../core", features = ["fixtures"] }
+
 [build-dependencies]
 slint-build = "1.18.0"
 
