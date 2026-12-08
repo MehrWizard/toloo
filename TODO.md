@@ -11,8 +11,9 @@ git. Current remaining work, in priority order:
       screenshots plus logs.
 - [x] Fixed delivery state leaking onto peer messages (only own messages show
       `sent`/`failed`).
-- [ ] Native pixel baselines: the fixture still has random identity keys and
-      wall-clock timestamps, so screenshots remain review artifacts.
+- [x] Native pixel baseline: fixed identity/room/peer keys, a fixtures-gated
+      deterministic clock, a short room/DM history, and stable appearance
+      settings. CI compares the inbox at a 0.2% budget.
 
 ## 0.2.1 UI polish
 
@@ -31,7 +32,7 @@ git. Current remaining work, in priority order:
       themes, and all four backgrounds in CI (0.15% budget).
 - [x] Native Xvfb UI smoke: the seeded fixture launches with the software
       backend and uploads screenshots/logs from CI.
-- [ ] Native pixel baselines (screenshots are currently review artifacts).
+- [x] Native pixel baseline for the deterministic inbox fixture.
 - [ ] Real-device animation/IME checks remain open.
 
 ## 0.2.0 UI foundation
