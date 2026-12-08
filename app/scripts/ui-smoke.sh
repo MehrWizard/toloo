@@ -35,6 +35,7 @@ trap cleanup EXIT
 sleep 1
 
 export DISPLAY="$display"
+export TOLOO_APP_DATA_DIR="$fixture"
 
 if command -v openbox >/dev/null 2>&1; then
     openbox --sm-disable >"$output/wm.log" 2>&1 &
