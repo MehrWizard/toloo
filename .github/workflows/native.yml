@@ -44,7 +44,7 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1-dev \
             libwayland-dev libx11-xcb-dev libxcb1-dev libgl1-mesa-dev \
             xvfb xdotool x11-utils x11-apps imagemagick openbox \
-            libgl1-mesa-dri fonts-noto-color-emoji
+            libgl1-mesa-dri fonts-noto-color-emoji fonts-noto-core
       - name: Build app and seed deterministic fixtures
         run: |
           cargo build -p toloo-app

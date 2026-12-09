@@ -102,9 +102,9 @@ capture_with() {
     }
     case "$scene" in
         inbox) ;;
-        message-menu) click_at 526 156 ;;
+        message-menu) click_at 528 166 ;;
         room-menu) click_at 278 177 ;;
-        settings) click_at 32 32 ;;
+        settings) click_at 1105 30 ;;
         emoji) click_at 328 734 ;;
         mini-apps) click_at 215 76 ;;
         *)
@@ -112,7 +112,9 @@ capture_with() {
             return 1
             ;;
     esac
-    sleep 0.8
+    sleep 1.2
+    xrefresh -display "$display" >/dev/null 2>&1 || true
+    sleep 0.5
 
     local shot="$output/$scene.png"
     case "$scene" in
