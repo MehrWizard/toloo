@@ -126,6 +126,23 @@ capture_with() {
             import -window "$window" "$shot"
             ;;
     esac
+    # Some controls only receive the click after the window gains focus.
+    # Retry once when the scene is still pixel-identical to the inbox.
+    if [[ -n "${TOLOO_INBOX_REF:-}" && -f "$TOLOO_INBOX_REF" ]]; then
+        local metric
+        metric=$(compare -metric AE -fuzz 1% "$TOLOO_INBOX_REF" "$shot" null: 2>&1 || true)
+        if [[ "$metric" == "0" ]]; then
+            echo "$scene did not change after the first click; retrying" >&2
+            case "$scene" in
+                settings) click_at 1105 30 ;;
+                mini-apps) click_at 215 76 ;;
+                emoji) click_at 328 734 ;;
+            esac
+            sleep 1.2
+            xrefresh -display "$display" >/dev/null 2>&1 || true
+            import -window "$window" "$shot"
+        fi
+    fi
     import -window root "$attempt/root.png" 2>/dev/null || true
     xwd -root -silent -out "$attempt/root.xwd" 2>/dev/null || true
 

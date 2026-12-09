@@ -23,7 +23,11 @@ for scene in message-menu room-menu settings emoji mini-apps; do
         # Color emoji need the OpenGL renderer; softbuffer produces masks.
         backends="winit"
     fi
-    TOLOO_UI_BACKENDS="$backends" \
+    ref=""
+    if [[ "$scene" == "settings" || "$scene" == "mini-apps" || "$scene" == "emoji" ]]; then
+        ref="$output/ember/inbox.png"
+    fi
+    TOLOO_UI_BACKENDS="$backends" TOLOO_INBOX_REF="$ref" \
         bash "$root/app/scripts/ui-smoke.sh" \
             "$fixtures/ember" "$output/$scene" "$display" "$scene"
     node "$root/app/scripts/native-baseline.mjs" \
