@@ -118,6 +118,8 @@ capture_with() {
         selection) long_press_at 326 115 ;;
         edit)
             click_at 1045 413
+            # The popup is a separate X window; its first click may only focus.
+            click_at 965 508
             click_at 965 508
             ;;
         *)
