@@ -147,14 +147,12 @@ capture_with() {
     return 1
 }
 
-if capture_with "winit-software"; then
-    echo "captured $output/$scene.png with winit-software"
-    exit 0
-fi
-if capture_with "winit"; then
-    echo "captured $output/$scene.png with winit"
-    exit 0
-fi
+for backend in ${TOLOO_UI_BACKENDS:-winit-software winit}; do
+    if capture_with "$backend"; then
+        echo "captured $output/$scene.png with $backend"
+        exit 0
+    fi
+done
 
 echo "could not capture a non-blank native screenshot" >&2
 for log in "$output"/*/app.log; do

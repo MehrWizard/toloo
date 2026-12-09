@@ -442,6 +442,8 @@ export component ChatPane inherits Rectangle {
                                             alignment: center;
                                             Text {
                                                 text: reaction.emoji;
+                                                color: Theme.text;
+                                                font-family: "Noto Emoji";
                                                 font-size: 13px;
                                             }
                                             Text {
@@ -766,6 +768,8 @@ export component ChatPane inherits Rectangle {
                         background: emoji-touch.pressed ? Theme.surface-2 : transparent;
                         Text {
                             text: emoji;
+                            color: Theme.text;
+                            font-family: "Noto Emoji";
                             font-size: 20px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
