@@ -377,6 +377,7 @@ struct UiState {
     scroll: HashMap<String, (f32, bool)>,
     last_revision: u64,
     active_key: String,
+    fixture_edit_pending: bool,
 }
 
 impl UiState {
@@ -402,6 +403,7 @@ impl UiState {
             scroll: HashMap::new(),
             last_revision: 0,
             active_key: String::new(),
+            fixture_edit_pending: std::env::var_os("TOLOO_UI_FIXTURE_EDIT").is_some(),
         }
     }
 
@@ -688,6 +690,10 @@ fn apply_snapshot(ui: &AppWindow, state: &mut UiState, snapshot: engine::Snapsho
     reconcile(&state.messages, messages, active_changed, |row| {
         row.eid.to_string()
     });
+    if state.fixture_edit_pending && state.messages.row_count() > 0 {
+        ui.set_fixture_edit(true);
+        state.fixture_edit_pending = false;
+    }
 
     if !ui.get_warming() {
         notify_content_snapshot();

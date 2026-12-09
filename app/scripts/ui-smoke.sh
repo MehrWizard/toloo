@@ -54,6 +54,11 @@ capture_with() {
     mkdir -p "$attempt"
 
     echo "trying backend $backend"
+    if [[ "$scene" == "edit" ]]; then
+        export TOLOO_UI_FIXTURE_EDIT=1
+    else
+        unset TOLOO_UI_FIXTURE_EDIT || true
+    fi
     SLINT_BACKEND="$backend" LIBGL_ALWAYS_SOFTWARE=1 \
         "$app_bin" >"$attempt/app.log" 2>&1 &
     app_pid=$!
@@ -116,12 +121,7 @@ capture_with() {
         emoji) click_at 328 734 ;;
         mini-apps) click_at 215 76 ;;
         selection) long_press_at 326 115 ;;
-        edit)
-            click_at 1045 413
-            # The popup is a separate X window; its first click may only focus.
-            click_at 965 508
-            click_at 965 508
-            ;;
+        edit) ;;
         *)
             echo "unknown scene $scene" >&2
             return 1

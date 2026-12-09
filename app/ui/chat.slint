@@ -166,6 +166,31 @@ export component ChatPane inherits Rectangle {
         }
     }
 
+    private property <bool> fixture-edit-done: false;
+
+    public function apply-fixture-edit() {
+        if (!root.fixture-edit || root.fixture-edit-done || root.messages.length == 0) {
+            return;
+        }
+        let last = root.messages[root.messages.length - 1];
+        if (last.mine) {
+            root.editing-eid = last.eid;
+            root.message-input = last.body;
+            root.fixture-edit-done = true;
+            input-field.focus-field();
+        }
+    }
+
+    changed fixture-edit => {
+        root.apply-fixture-edit();
+    }
+
+    changed messages => {
+        if (root.fixture-edit && !root.fixture-edit-done) {
+            root.apply-fixture-edit();
+        }
+    }
+
     public function jump-to-bottom() {
         root.new-message-count = 0;
         root.stick = true;

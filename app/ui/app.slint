@@ -39,6 +39,7 @@ export component AppWindow inherits Window {
     in property <string> theme: "ember";
     in property <string> chat-pattern: "dots";
     in property <bool> animations: true;
+    in property <bool> fixture-edit: false;
     in property <bool> warming: false;
     in property <bool> transfer-active: false;
     in property <string> transfer-label: "";
@@ -333,6 +334,7 @@ export component AppWindow inherits Window {
             messages: root.messages;
             chat-pattern: root.chat-pattern;
             animations: root.animations;
+            fixture-edit: root.fixture-edit;
             dm-mode: root.dm-mode;
             room-name: root.dm-mode ? root.active-dm-name : root.active-room;
             room-id: root.dm-mode ? root.active-dm-key : root.room-key;
@@ -478,6 +480,7 @@ export component AppWindow inherits Window {
                 messages: root.messages;
                 chat-pattern: root.chat-pattern;
                 animations: root.animations;
+                fixture-edit: root.fixture-edit;
                 dm-mode: root.dm-mode;
                 room-name: root.dm-mode ? root.active-dm-name : root.active-room;
                 room-id: root.dm-mode ? root.active-dm-key : root.room-key;
