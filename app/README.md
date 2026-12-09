@@ -115,21 +115,19 @@ release permissions for the app, and store the downloaded JSON key as the
 ## Tests
 
 The `App → Native UI smoke (Xvfb)` CI job seeds the deterministic ignored
-`seed_ui_fixture_deterministic` vault, launches the software-rendered Slint app
-in a virtual X server, captures the inbox, and compares it with
-`app/tests/baselines/native-inbox.png` at a 0.2% budget. Run it locally with:
+`seed_ui_fixture_deterministic` vault one environment per theme, launches the
+software-rendered Slint app in a virtual X server, captures each inbox, and
+compares them with `app/tests/baselines/native-inbox-<theme>.png` at a 0.2%
+budget. Run it locally with:
 
 ```sh
 cargo build -p toloo-app
-rm -rf /tmp/toloo-ui
-TOLOO_SEED_DIR=/tmp/toloo-ui \
-  cargo test -p toloo-app seed_ui_fixture_deterministic -- --ignored --nocapture
-bash app/scripts/ui-smoke.sh /tmp/toloo-ui /tmp/toloo-ui-shots
-node app/scripts/native-baseline.mjs /tmp/toloo-ui-shots/inbox.png
+bash app/scripts/seed-native-fixtures.sh /tmp/toloo-ui
+bash app/scripts/native-scenes.sh /tmp/toloo-ui /tmp/toloo-ui-shots
 ```
 
-If the baseline is missing, the script writes it; review and commit
-`app/tests/baselines/native-inbox.png`.
+If a baseline is missing, the script writes it; review and commit
+`app/tests/baselines/native-inbox-<theme>.png`.
 
 
 ```sh

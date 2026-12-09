@@ -45,21 +45,14 @@ jobs:
             libwayland-dev libx11-xcb-dev libxcb1-dev libgl1-mesa-dev \
             xvfb xdotool x11-utils x11-apps imagemagick openbox \
             libgl1-mesa-dri fonts-noto-color-emoji
-      - name: Build app and seed the fixture vault
+      - name: Build app and seed deterministic fixtures
         run: |
           cargo build -p toloo-app
-          rm -rf "$RUNNER_TEMP/toloo-ui"
-          TOLOO_SEED_DIR="$RUNNER_TEMP/toloo-ui" \
-            cargo test -p toloo-app seed_ui_fixture_deterministic -- --ignored --nocapture
-      - name: Capture the native UI
+          bash app/scripts/seed-native-fixtures.sh "$RUNNER_TEMP/toloo-ui"
+      - name: Capture and compare native theme scenes
         run: |
-          bash app/scripts/ui-smoke.sh \
+          bash app/scripts/native-scenes.sh \
             "$RUNNER_TEMP/toloo-ui" "$RUNNER_TEMP/toloo-ui-shots"
-      - name: Native visual baseline
-        run: |
-          node app/scripts/native-baseline.mjs \
-            "$RUNNER_TEMP/toloo-ui-shots/inbox.png" \
-            "$RUNNER_TEMP/toloo-ui-shots"
       - name: Upload native screenshots
         if: always()
         uses: actions/upload-artifact@v4

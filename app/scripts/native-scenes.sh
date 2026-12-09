@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Capture and baseline one native inbox scene per theme.
+set -euo pipefail
+
+fixtures="${1:?usage: native-scenes.sh <fixture-root> <output-root>}"
+output="${2:?usage: native-scenes.sh <fixture-root> <output-root>}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+mkdir -p "$output"
+
+display="${TOLOO_UI_DISPLAY:-:97}"
+for theme in ember midnight daylight forest plum rose; do
+    echo "capturing native theme: $theme"
+    bash "$root/app/scripts/ui-smoke.sh" \
+        "$fixtures/$theme" "$output/$theme" "$display"
+    node "$root/app/scripts/native-baseline.mjs" \
+        "$output/$theme/inbox.png" "$output/$theme" "inbox-$theme"
+done

@@ -5758,8 +5758,22 @@ mod tests {
             engine.pool.put(&commit).unwrap();
         }
 
-        engine.config.theme = "ember".to_owned();
-        engine.config.chat_pattern = "dots".to_owned();
+        let theme = std::env::var("TOLOO_SEED_THEME").unwrap_or_else(|_| "ember".to_owned());
+        assert!(
+            matches!(
+                theme.as_str(),
+                "ember" | "midnight" | "daylight" | "forest" | "plum" | "rose"
+            ),
+            "unknown TOLOO_SEED_THEME {theme}"
+        );
+        let pattern =
+            std::env::var("TOLOO_SEED_PATTERN").unwrap_or_else(|_| "dots".to_owned());
+        assert!(
+            matches!(pattern.as_str(), "none" | "dots" | "grid" | "waves"),
+            "unknown TOLOO_SEED_PATTERN {pattern}"
+        );
+        engine.config.theme = theme;
+        engine.config.chat_pattern = pattern;
         engine.config.animations = false;
         engine.config.rtl = false;
         engine.config.notifications = false;
