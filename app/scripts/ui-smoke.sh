@@ -2,11 +2,15 @@
 # Launch the native app in a virtual X server and capture the UI.
 # Requires: Xvfb, xdotool, xrefresh, ImageMagick (import), Openbox, and a
 # built target/debug/toloo-app.
+#
+# usage: ui-smoke.sh <fixture-dir> <output-dir> [display] [scene]
+# scene: inbox (default), message-menu, room-menu, settings, emoji, mini-apps
 set -euo pipefail
 
 fixture="${1:?usage: ui-smoke.sh <fixture-dir> <output-dir> [display]}"
 output="${2:?usage: ui-smoke.sh <fixture-dir> <output-dir> [display]}"
 display="${3:-:99}"
+scene="${4:-inbox}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 app_bin="$root/target/debug/toloo-app"
@@ -84,18 +88,39 @@ capture_with() {
     sleep 3
     xrefresh -display "$display" >/dev/null 2>&1 || true
     sleep 1
-    import -window "$window" "$attempt/window.png"
+
+    click_at() {
+        xdotool mousemove --window "$window" "$1" "$2" click 1 2>/dev/null || true
+        sleep 0.6
+    }
+    case "$scene" in
+        inbox) ;;
+        message-menu) click_at 526 156 ;;
+        room-menu) click_at 278 177 ;;
+        settings) click_at 32 32 ;;
+        emoji) click_at 328 734 ;;
+        mini-apps) click_at 215 76 ;;
+        *)
+            echo "unknown scene $scene" >&2
+            return 1
+            ;;
+    esac
+    sleep 0.8
+
+    local shot="$output/$scene.png"
+    import -window "$window" "$shot"
     import -window root "$attempt/root.png" 2>/dev/null || true
     xwd -root -silent -out "$attempt/root.xwd" 2>/dev/null || true
 
     local size
-    size=$(stat -c '%s' "$attempt/window.png")
-    echo "$backend screenshot: $size bytes"
+    size=$(stat -c '%s' "$shot")
+    echo "$backend $scene screenshot: $size bytes"
     if [[ "$size" -ge 5000 ]]; then
-        cp "$attempt/window.png" "$output/inbox.png"
-        identify -format '%w %h\n' "$output/inbox.png" | tee "$output/inbox.size"
-        sleep 1
-        import -window "$window" "$output/inbox-settled.png"
+        identify -format '%w %h\n' "$shot" | tee "$output/$scene.size"
+        if [[ "$scene" == "inbox" ]]; then
+            sleep 1
+            import -window "$window" "$output/inbox-settled.png"
+        fi
         return 0
     fi
 
@@ -106,11 +131,11 @@ capture_with() {
 }
 
 if capture_with "winit-software"; then
-    echo "captured $output/inbox.png with winit-software"
+    echo "captured $output/$scene.png with winit-software"
     exit 0
 fi
 if capture_with "winit"; then
-    echo "captured $output/inbox.png with winit"
+    echo "captured $output/$scene.png with winit"
     exit 0
 fi
 

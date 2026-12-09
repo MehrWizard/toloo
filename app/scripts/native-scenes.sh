@@ -15,3 +15,11 @@ for theme in ember midnight daylight forest plum rose; do
     node "$root/app/scripts/native-baseline.mjs" \
         "$output/$theme/inbox.png" "$output/$theme" "inbox-$theme"
 done
+
+for scene in message-menu room-menu settings emoji mini-apps; do
+    echo "capturing native scene: $scene"
+    bash "$root/app/scripts/ui-smoke.sh" \
+        "$fixtures/ember" "$output/$scene" "$display" "$scene"
+    node "$root/app/scripts/native-baseline.mjs" \
+        "$output/$scene/$scene.png" "$output/$scene" "$scene"
+done
