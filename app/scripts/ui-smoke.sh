@@ -85,12 +85,18 @@ capture_with() {
     xdotool windowmap "$window" 2>/dev/null || true
     xdotool windowraise "$window" 2>/dev/null || true
 
+    local win_x win_y
+    win_x=$(xwininfo -id "$window" | sed -n 's/.*Absolute upper-left X: *//p' | head -n 1)
+    win_y=$(xwininfo -id "$window" | sed -n 's/.*Absolute upper-left Y: *//p' | head -n 1)
+    win_x=${win_x:-0}
+    win_y=${win_y:-0}
+
     sleep 3
     xrefresh -display "$display" >/dev/null 2>&1 || true
     sleep 1
 
     click_at() {
-        xdotool mousemove --window "$window" "$1" "$2" click 1 2>/dev/null || true
+        xdotool mousemove $((win_x + $1)) $((win_y + $2)) click 1 2>/dev/null || true
         xdotool getmouselocation --shell >>"$attempt/clicks.txt" 2>&1 || true
         sleep 0.7
     }
@@ -109,12 +115,15 @@ capture_with() {
     sleep 0.8
 
     local shot="$output/$scene.png"
-    if [[ "$scene" == "inbox" ]]; then
-        import -window "$window" "$shot"
-    else
-        # Menus are separate X windows; capture the root so they are included.
-        import -window root "$shot"
-    fi
+    case "$scene" in
+        message-menu|room-menu)
+            # Popups are separate X windows; capture the root so they appear.
+            import -window root "$shot"
+            ;;
+        *)
+            import -window "$window" "$shot"
+            ;;
+    esac
     import -window root "$attempt/root.png" 2>/dev/null || true
     xwd -root -silent -out "$attempt/root.xwd" 2>/dev/null || true
 
