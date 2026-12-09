@@ -84,19 +84,14 @@ capture_with() {
     xwininfo -id "$window" >>"$attempt/window.txt" 2>&1 || true
     xdotool windowmap "$window" 2>/dev/null || true
     xdotool windowraise "$window" 2>/dev/null || true
-    xdotool windowactivate --sync "$window" 2>/dev/null || true
-    xdotool windowfocus "$window" 2>/dev/null || true
 
     sleep 3
     xrefresh -display "$display" >/dev/null 2>&1 || true
     sleep 1
 
     click_at() {
-        xdotool mousemove --window "$window" "$1" "$2" 2>/dev/null || true
+        xdotool mousemove --window "$window" "$1" "$2" click 1 2>/dev/null || true
         xdotool getmouselocation --shell >>"$attempt/clicks.txt" 2>&1 || true
-        xdotool mousedown 1 2>/dev/null || true
-        sleep 0.15
-        xdotool mouseup 1 2>/dev/null || true
         sleep 0.7
     }
     case "$scene" in
