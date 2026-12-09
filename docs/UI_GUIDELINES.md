@@ -114,8 +114,8 @@ contract.
   deterministic fixture vault, launches the Slint app with
   `SLINT_BACKEND=winit-software`, and compares one inbox scene per theme with
   `app/tests/baselines/native-inbox-<theme>.png` at a 0.2% budget. It also
-  gates the message menu, room menu, settings sheet, emoji panel, and Mini Apps
-  scenes. It uploads every capture, baseline, and diff.
+  gates the message menu, room menu, settings sheet, emoji panel, Mini Apps,
+  selection mode, and edit mode scenes. It uploads every capture, baseline, and diff.
 - **Reduced motion**: the E2E toggles the appearance setting and asserts the
   document attribute; the CSS test asserts both the explicit and system
   overrides exist.
