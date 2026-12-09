@@ -19,7 +19,7 @@ done
 for scene in message-menu room-menu settings emoji mini-apps; do
     echo "capturing native scene: $scene"
     backends="winit-software winit"
-    if [[ "$scene" == "emoji" ]]; then
+    if [[ "$scene" == "emoji" || "$scene" == "message-menu" ]]; then
         # Color emoji need the OpenGL renderer; softbuffer produces masks.
         backends="winit"
     fi
