@@ -116,9 +116,10 @@ release permissions for the app, and store the downloaded JSON key as the
 
 The `App → Native UI smoke (Xvfb)` CI job seeds the deterministic ignored
 `seed_ui_fixture_deterministic` vault one environment per theme, launches the
-software-rendered Slint app in a virtual X server, captures each inbox, and
-compares them with `app/tests/baselines/native-inbox-<theme>.png` at a 0.2%
-budget. Run it locally with:
+Slint app in a virtual X server, captures each inbox, and compares them with
+`app/tests/baselines/native-inbox-<theme>.png` at a 0.2% budget. The same job
+also gates message-menu, room-menu, settings-sheet, emoji-panel, and Mini Apps
+scenes. Run it locally with:
 
 ```sh
 cargo build -p toloo-app

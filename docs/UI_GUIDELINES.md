@@ -113,16 +113,18 @@ contract.
 - **Native smoke + baseline**: `App → Native UI smoke (Xvfb)` seeds the
   deterministic fixture vault, launches the Slint app with
   `SLINT_BACKEND=winit-software`, and compares one inbox scene per theme with
-  `app/tests/baselines/native-inbox-<theme>.png` at a 0.2% budget. It uploads
-  every capture, baseline, and diff.
+  `app/tests/baselines/native-inbox-<theme>.png` at a 0.2% budget. It also
+  gates the message menu, room menu, settings sheet, emoji panel, and Mini Apps
+  scenes. It uploads every capture, baseline, and diff.
 - **Reduced motion**: the E2E toggles the appearance setting and asserts the
   document attribute; the CSS test asserts both the explicit and system
   overrides exist.
 
 ## What is not automated yet
 
-- Native screenshots beyond the inbox scene, such as menus, sheets, and the
-  emoji panel. All six themes are gated for the inbox scene.
+- Native screenshots for additional states such as selection mode, edit mode,
+  and each Settings tab. The six theme inboxes and five interaction scenes are
+  gated.
 - Real Android IME animation frames and OEM keyboard transitions. Emulator
   coverage verifies layout and focus, not vendor animation quirks.
 - GPU-driven frame pacing and 60 fps guarantees on low-end hardware.
