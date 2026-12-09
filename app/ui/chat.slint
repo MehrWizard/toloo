@@ -128,6 +128,10 @@ export component ChatPane inherits Rectangle {
         root.scroll-target-bottom = root.restore-bottom;
         root.scroll-ticks = 5;
         root.editing-eid = "";
+        if (root.fixture-edit) {
+            root.fixture-edit-done = false;
+            root.apply-fixture-edit();
+        }
         message-menu.close();
         room-actions-menu.close();
     }
