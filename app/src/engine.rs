@@ -5757,6 +5757,19 @@ mod tests {
             let commit = wrap_commit(draft, &room_identity, timestamp).unwrap();
             engine.pool.put(&commit).unwrap();
         }
+        let own = make_room_message(
+            &me,
+            &room.pub_key,
+            1,
+            "This message is mine so I can edit it.",
+            vec![],
+        )
+        .unwrap();
+        let timestamp = own.d.ts;
+        engine
+            .pool
+            .put(&wrap_commit(own, &room_identity, timestamp).unwrap())
+            .unwrap();
 
         let theme = std::env::var("TOLOO_SEED_THEME").unwrap_or_else(|_| "ember".to_owned());
         assert!(

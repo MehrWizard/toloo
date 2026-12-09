@@ -4,7 +4,8 @@
 # built target/debug/toloo-app.
 #
 # usage: ui-smoke.sh <fixture-dir> <output-dir> [display] [scene]
-# scene: inbox (default), message-menu, room-menu, settings, emoji, mini-apps
+# scene: inbox (default), message-menu, room-menu, settings, emoji, mini-apps,
+#        selection, edit
 set -euo pipefail
 
 fixture="${1:?usage: ui-smoke.sh <fixture-dir> <output-dir> [display]}"
@@ -100,6 +101,13 @@ capture_with() {
         xdotool getmouselocation --shell >>"$attempt/clicks.txt" 2>&1 || true
         sleep 0.7
     }
+    long_press_at() {
+        xdotool mousemove $((win_x + $1)) $((win_y + $2)) 2>/dev/null || true
+        xdotool mousedown 1 2>/dev/null || true
+        sleep 0.75
+        xdotool mouseup 1 2>/dev/null || true
+        sleep 0.7
+    }
     case "$scene" in
         inbox) ;;
         message-menu) click_at 528 166 ;;
@@ -107,6 +115,11 @@ capture_with() {
         settings) click_at 1105 30 ;;
         emoji) click_at 328 734 ;;
         mini-apps) click_at 215 76 ;;
+        selection) long_press_at 326 115 ;;
+        edit)
+            click_at 1045 413
+            click_at 965 508
+            ;;
         *)
             echo "unknown scene $scene" >&2
             return 1

@@ -16,7 +16,7 @@ for theme in ember midnight daylight forest plum rose; do
         "$output/$theme/inbox.png" "$output/$theme" "inbox-$theme"
 done
 
-for scene in message-menu room-menu settings emoji mini-apps; do
+for scene in message-menu room-menu settings emoji mini-apps selection edit; do
     echo "capturing native scene: $scene"
     backends="winit-software winit"
     if [[ "$scene" == "emoji" || "$scene" == "message-menu" ]]; then
