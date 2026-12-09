@@ -129,9 +129,7 @@ capture_with() {
     # Some controls only receive the click after the window gains focus.
     # Retry once when the scene is still pixel-identical to the inbox.
     if [[ -n "${TOLOO_INBOX_REF:-}" && -f "$TOLOO_INBOX_REF" ]]; then
-        local metric
-        metric=$(compare -metric AE -fuzz 1% "$TOLOO_INBOX_REF" "$shot" null: 2>&1 || true)
-        if [[ "$metric" == "0" ]]; then
+        if node "$root/app/scripts/same-screen.mjs" "$TOLOO_INBOX_REF" "$shot"; then
             echo "$scene did not change after the first click; retrying" >&2
             case "$scene" in
                 settings) click_at 1105 30 ;;
