@@ -118,8 +118,8 @@ The `App → Native UI smoke (Xvfb)` CI job seeds the deterministic ignored
 `seed_ui_fixture_deterministic` vault one environment per theme, launches the
 Slint app in a virtual X server, captures each inbox, and compares them with
 `app/tests/baselines/native-inbox-<theme>.png` at a 0.2% budget. The same job
-also gates message-menu, room-menu, settings-sheet, emoji-panel, and Mini Apps
-scenes. Run it locally with:
+gates all five settings tabs plus the message menu, room menu, emoji panel,
+Mini Apps, selection, and edit scenes. Run it locally with:
 
 ```sh
 cargo build -p toloo-app
@@ -127,9 +127,12 @@ bash app/scripts/seed-native-fixtures.sh /tmp/toloo-ui
 bash app/scripts/native-scenes.sh /tmp/toloo-ui /tmp/toloo-ui-shots
 ```
 
-If a baseline is missing, the script writes it; review and commit
-`app/tests/baselines/native-inbox-<theme>.png`.
+If a baseline is missing, the script writes it; review and commit the matching
+`app/tests/baselines/native-*.png` file.
 
+Physical Android validation is captured with
+`app/scripts/android-device-check.sh` and follows
+[`docs/DEVICE_VALIDATION.md`](../docs/DEVICE_VALIDATION.md).
 
 ```sh
 cargo test -p toloo-app
