@@ -34,8 +34,11 @@ git. Current remaining work, in priority order:
       backend and uploads screenshots/logs from CI.
 - [x] Native pixel baseline for the deterministic inbox fixture.
 - [x] DM previews/unread now populate after auto-unlocked reload.
-- [ ] Native screenshots beyond the inbox scene and multiple native themes.
-- [ ] Real-device animation/IME checks remain open.
+- [ ] Native screenshots beyond the captured scenes (e.g. settings toggles
+      mid-interaction) remain optional.
+- [ ] Real-device animation/IME checks remain open; the capture harness and
+      checklist are in `app/scripts/android-device-check.sh` and
+      `docs/DEVICE_VALIDATION.md`.
 
 ## 0.2.0 UI foundation
 
@@ -144,8 +147,10 @@ git. Current remaining work, in priority order:
       Security settings. Existing passphrase vaults still unlock normally.
 - [x] Native/web parity contract test covering settings sections and tabs,
       generated emoji data, theme tokens, icons, and breakpoints.
-- [ ] Validate soft-keyboard/IME behavior on physical Android hardware; the
-      emulator smoke cannot cover OEM keyboards.
+- [x] Add a physical-device capture harness and validation runbook for IME,
+      notifications, dialogs, relay lifecycle, RSS, thermal, and gfxinfo.
+- [ ] Execute the physical Android validation; OEM IME/GPU behavior still
+      needs hardware.
 
 - [x] `toloo-app` crate: Slint UI + engine thread over `toloo-lib`; native
       WS/HTTP transports, local Pool, config persistence, room authority.
@@ -227,8 +232,10 @@ git. Current remaining work, in priority order:
       relies on the encrypted store; hosting resumes
       in-process after relaunch only when auto-start is enabled. Force-stop,
       reboot, and OEM process killers remain physical-device coverage.
-- [ ] Validate native file dialogs and desktop notifications against a real
-      Linux portal, macOS, and Windows.
+- [x] Document the desktop portal/dialog/notification validation procedure
+      in `docs/DEVICE_VALIDATION.md`.
+- [ ] Execute the desktop validation on a real Linux portal, macOS, and
+      Windows.
 - [ ] iOS build/test support — deferred and excluded from builds/tests until
       an Apple Developer Program membership exists. Requirements: paid
       membership for Ad Hoc/TestFlight/App Store and real-device distribution;

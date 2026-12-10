@@ -36,6 +36,8 @@ outside this repository. The last Tauri app snapshot is preserved as the
   data directory, desktop/Android builds.
 - [`web/README.md`](web/README.md) — browser client development
   and current limitations.
+- [`docs/DEVICE_VALIDATION.md`](docs/DEVICE_VALIDATION.md) — physical
+  Android and desktop validation checklist.
 - [`docs/UI_GUIDELINES.md`](docs/UI_GUIDELINES.md) — shared native/web UI
   rules, motion guidance, references, and UI testing coverage.
 - [`TODO.md`](TODO.md) — current roadmap and open work.
