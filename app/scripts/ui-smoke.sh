@@ -59,7 +59,9 @@ capture_with() {
     else
         unset TOLOO_UI_FIXTURE_EDIT || true
     fi
-    if [[ "$scene" == settings-* ]]; then
+    if [[ "$scene" == "settings-notifications-on" ]]; then
+        export TOLOO_UI_SETTINGS_TAB="notifications"
+    elif [[ "$scene" == settings-* ]]; then
         export TOLOO_UI_SETTINGS_TAB="${scene#settings-}"
     else
         unset TOLOO_UI_SETTINGS_TAB || true

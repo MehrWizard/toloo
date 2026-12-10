@@ -15,3 +15,11 @@ for theme in ember midnight daylight forest plum rose; do
     TOLOO_SEED_PATTERN="dots" \
         cargo test -p toloo-app seed_ui_fixture_deterministic -- --ignored --nocapture
 done
+
+rm -rf "$fixtures/notifications"
+echo "seeding native fixture: notifications enabled"
+TOLOO_SEED_DIR="$fixtures/notifications" \
+TOLOO_SEED_THEME="ember" \
+TOLOO_SEED_PATTERN="dots" \
+TOLOO_SEED_NOTIFY="1" \
+    cargo test -p toloo-app seed_ui_fixture_deterministic -- --ignored --nocapture

@@ -5789,7 +5789,10 @@ mod tests {
         engine.config.chat_pattern = pattern;
         engine.config.animations = false;
         engine.config.rtl = false;
-        engine.config.notifications = false;
+        engine.config.notifications =
+            std::env::var("TOLOO_SEED_NOTIFY").ok().as_deref() == Some("1");
+        engine.config.notify_sender = engine.config.notifications;
+        engine.config.notify_preview = engine.config.notifications;
         engine.select_room(&room.pub_key).unwrap();
         engine.save_config().unwrap();
         toloo_core::fixtures::clear_fixture_clock();

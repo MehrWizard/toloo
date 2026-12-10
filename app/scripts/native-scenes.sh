@@ -18,7 +18,7 @@ done
 
 for scene in message-menu room-menu \
     settings-identity settings-appearance settings-notifications \
-    settings-security settings-relays \
+    settings-notifications-on settings-security settings-relays \
     emoji mini-apps selection edit; do
     echo "capturing native scene: $scene"
     backends="winit-software winit"
@@ -30,9 +30,13 @@ for scene in message-menu room-menu \
     if [[ "$scene" == "mini-apps" || "$scene" == "emoji" ]]; then
         ref="$output/ember/inbox.png"
     fi
+    fixture="$fixtures/ember"
+    if [[ "$scene" == "settings-notifications-on" ]]; then
+        fixture="$fixtures/notifications"
+    fi
     TOLOO_UI_BACKENDS="$backends" TOLOO_INBOX_REF="$ref" \
         bash "$root/app/scripts/ui-smoke.sh" \
-            "$fixtures/ember" "$output/$scene" "$display" "$scene"
+            "$fixture" "$output/$scene" "$display" "$scene"
     node "$root/app/scripts/native-baseline.mjs" \
         "$output/$scene/$scene.png" "$output/$scene" "$scene"
 done
