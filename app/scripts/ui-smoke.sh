@@ -4,8 +4,8 @@
 # built target/debug/toloo-app.
 #
 # usage: ui-smoke.sh <fixture-dir> <output-dir> [display] [scene]
-# scene: inbox (default), message-menu, room-menu, settings, emoji, mini-apps,
-#        selection, edit
+# scene: inbox (default), message-menu, room-menu, settings-<tab>, emoji,
+#        mini-apps, selection, edit
 set -euo pipefail
 
 fixture="${1:?usage: ui-smoke.sh <fixture-dir> <output-dir> [display]}"
@@ -58,6 +58,11 @@ capture_with() {
         export TOLOO_UI_FIXTURE_EDIT=1
     else
         unset TOLOO_UI_FIXTURE_EDIT || true
+    fi
+    if [[ "$scene" == settings-* ]]; then
+        export TOLOO_UI_SETTINGS_TAB="${scene#settings-}"
+    else
+        unset TOLOO_UI_SETTINGS_TAB || true
     fi
     SLINT_BACKEND="$backend" LIBGL_ALWAYS_SOFTWARE=1 \
         "$app_bin" >"$attempt/app.log" 2>&1 &
@@ -117,7 +122,7 @@ capture_with() {
         inbox) ;;
         message-menu) click_at 528 166 ;;
         room-menu) click_at 278 177 ;;
-        settings) click_at 1105 30 ;;
+        settings-*) ;;
         emoji) click_at 328 734 ;;
         mini-apps) click_at 215 76 ;;
         selection) long_press_at 326 115 ;;
@@ -147,7 +152,6 @@ capture_with() {
         if node "$root/app/scripts/same-screen.mjs" "$TOLOO_INBOX_REF" "$shot"; then
             echo "$scene did not change after the first click; retrying" >&2
             case "$scene" in
-                settings) click_at 1105 30 ;;
                 mini-apps) click_at 215 76 ;;
                 emoji) click_at 328 734 ;;
             esac

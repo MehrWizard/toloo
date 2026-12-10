@@ -785,6 +785,10 @@ fn run_ui(
     update_rx: mpsc::Receiver<engine::Snapshot>,
 ) -> Result<()> {
     let ui = AppWindow::new()?;
+    if let Ok(tab) = std::env::var("TOLOO_UI_SETTINGS_TAB") {
+        ui.set_settings_tab(tab.into());
+        ui.set_sheet(3);
+    }
     let ui_state = Rc::new(RefCell::new(UiState::new(&ui)));
 
     let emoji_categories = emoji_data::CATEGORIES

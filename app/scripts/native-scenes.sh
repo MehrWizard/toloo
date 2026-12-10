@@ -16,7 +16,10 @@ for theme in ember midnight daylight forest plum rose; do
         "$output/$theme/inbox.png" "$output/$theme" "inbox-$theme"
 done
 
-for scene in message-menu room-menu settings emoji mini-apps selection edit; do
+for scene in message-menu room-menu \
+    settings-identity settings-appearance settings-notifications \
+    settings-security settings-relays \
+    emoji mini-apps selection edit; do
     echo "capturing native scene: $scene"
     backends="winit-software winit"
     if [[ "$scene" == "emoji" || "$scene" == "message-menu" ]]; then
@@ -24,7 +27,7 @@ for scene in message-menu room-menu settings emoji mini-apps selection edit; do
         backends="winit"
     fi
     ref=""
-    if [[ "$scene" == "settings" || "$scene" == "mini-apps" || "$scene" == "emoji" ]]; then
+    if [[ "$scene" == "mini-apps" || "$scene" == "emoji" ]]; then
         ref="$output/ember/inbox.png"
     fi
     TOLOO_UI_BACKENDS="$backends" TOLOO_INBOX_REF="$ref" \
