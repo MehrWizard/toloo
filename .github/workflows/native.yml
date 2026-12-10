@@ -63,6 +63,46 @@ jobs:
             app/tests/baselines/
           if-no-files-found: ignore
 
+  desktop-portal:
+    name: Desktop portal smoke (Xvfb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: native-desktop-portal
+      - name: Install desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libgl1-mesa-dev \
+            xvfb xdotool x11-utils imagemagick openbox libgl1-mesa-dri \
+            dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk dunst \
+            libgtk-3-0 fonts-noto-color-emoji fonts-noto-core
+      - name: Build app and seed a fixture
+        run: |
+          cargo build -p toloo-app
+          rm -rf "$RUNNER_TEMP/toloo-ui"
+          TOLOO_SEED_DIR="$RUNNER_TEMP/toloo-ui" \
+            cargo test -p toloo-app seed_ui_fixture_deterministic -- --ignored --nocapture
+      - name: Dialog and notification portal checks
+        env:
+          XDG_CURRENT_DESKTOP: GNOME
+        run: |
+          dbus-run-session -- bash app/scripts/desktop-portal-smoke.sh \
+            "$RUNNER_TEMP/toloo-ui" "$RUNNER_TEMP/toloo-portal/open" open
+          dbus-run-session -- bash app/scripts/desktop-portal-smoke.sh \
+            "$RUNNER_TEMP/toloo-ui" "$RUNNER_TEMP/toloo-portal/save" save
+      - name: Upload desktop portal logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toloo-desktop-portal
+          path: ${{ runner.temp }}/toloo-portal/
+          if-no-files-found: ignore
+
   desktop:
     name: Build app (${{ matrix.artifact }})
     runs-on: ${{ matrix.os }}

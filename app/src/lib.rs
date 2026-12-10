@@ -785,6 +785,21 @@ fn run_ui(
     update_rx: mpsc::Receiver<engine::Snapshot>,
 ) -> Result<()> {
     let ui = AppWindow::new()?;
+    if std::env::var_os("TOLOO_UI_TEST_NOTIFICATION").is_some() {
+        platform::notify_message("Toloo synthetic test", "Notification path OK");
+    }
+    #[cfg(not(target_os = "android"))]
+    if let Ok(mode) = std::env::var("TOLOO_UI_TEST_FILE_DIALOG") {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1_200));
+            let result = if mode == "save" {
+                platform::save_text_file("toloo-test.txt", "synthetic export")
+            } else {
+                platform::open_text_file()
+            };
+            eprintln!("[toloo] synthetic file dialog result: {result:?}");
+        });
+    }
     if let Ok(tab) = std::env::var("TOLOO_UI_SETTINGS_TAB") {
         ui.set_settings_tab(tab.into());
         ui.set_sheet(3);
