@@ -234,8 +234,11 @@ git. Current remaining work, in priority order:
       reboot, and OEM process killers remain physical-device coverage.
 - [x] Document the desktop portal/dialog/notification validation procedure
       in `docs/DEVICE_VALIDATION.md`.
-- [ ] Execute the desktop validation on a real Linux portal, macOS, and
-      Windows.
+- [x] Add a synthetic Xvfb desktop job with a real session bus,
+      `xdg-desktop-portal-gtk`, Dunst, and DBus assertions for
+      `FileChooser.OpenFile`, `FileChooser.SaveFile`, and `Notifications.Notify`.
+- [ ] Execute the desktop validation on a real interactive Linux portal,
+      macOS, and Windows; synthetic portal coverage does not replace that.
 - [ ] iOS build/test support — deferred and excluded from builds/tests until
       an Apple Developer Program membership exists. Requirements: paid
       membership for Ad Hoc/TestFlight/App Store and real-device distribution;

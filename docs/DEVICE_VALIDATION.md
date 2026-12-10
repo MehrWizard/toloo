@@ -64,6 +64,20 @@ state, and full/crash logs. It does not judge visual correctness.
 
 ## Desktop
 
+### Synthetic CI coverage
+
+`App → Desktop portal smoke (Xvfb)` runs the Linux app under Xvfb with a real
+session bus, `xdg-desktop-portal`, `xdg-desktop-portal-gtk`, Openbox, and
+Dunst. It asserts:
+
+- `org.freedesktop.portal.FileChooser.OpenFile`
+- `org.freedesktop.portal.FileChooser.SaveFile`
+- `org.freedesktop.Notifications.Notify` with the expected body
+
+The artifacts include the portal/dunst logs and screenshots showing the GTK
+file chooser and the desktop notification. This validates integration, not
+interactive desktop UX; the manual checks below are still required.
+
 ### Linux (real portal)
 
 Run the packaged Linux app in a normal desktop session, not Xvfb:

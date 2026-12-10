@@ -130,6 +130,9 @@ bash app/scripts/native-scenes.sh /tmp/toloo-ui /tmp/toloo-ui-shots
 If a baseline is missing, the script writes it; review and commit the matching
 `app/tests/baselines/native-*.png` file.
 
+`App → Desktop portal smoke (Xvfb)` validates the Linux portal file dialog and
+notification path against `xdg-desktop-portal-gtk` and Dunst.
+
 Physical Android validation is captured with
 `app/scripts/android-device-check.sh` and follows
 [`docs/DEVICE_VALIDATION.md`](../docs/DEVICE_VALIDATION.md).
