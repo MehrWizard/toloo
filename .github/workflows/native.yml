@@ -123,6 +123,8 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/uiprobe-target
           UIPROBE_FORMATS: html,md,txt
         run: |
+          rm -rf spike/uiprobe/ui
+          cp -r app/ui spike/uiprobe/ui
           cargo test --manifest-path spike/uiprobe/Cargo.toml --test ui
       - name: Upload uiprobe report
         if: always()

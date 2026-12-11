@@ -11,3 +11,5 @@ __pycache__/
 /web/dist-visual/
 
 /spike/**/target/
+
+/spike/uiprobe/ui/
