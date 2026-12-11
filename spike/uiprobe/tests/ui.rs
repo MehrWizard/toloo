@@ -20,6 +20,18 @@ fn main() -> ExitCode {
             let app = ctx.launch(harness_window)?;
             let labels = ctx.view(&app).labels();
             eprintln!("uiprobe labels: {} {:?}", labels.len(), labels);
+            let ui_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/ui");
+            let slint_files = std::fs::read_dir(ui_dir)
+                .map(|entries| {
+                    entries
+                        .filter_map(|entry| entry.ok())
+                        .filter(|entry| {
+                            entry.path().extension().is_some_and(|ext| ext == "slint")
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            eprintln!("uiprobe ui dir {ui_dir}: {slint_files} slint file(s)");
             ctx.sweep_at_sizes(&app, "startup");
             ctx.shutdown(app);
             Ok(())

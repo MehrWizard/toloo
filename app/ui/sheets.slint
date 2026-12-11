@@ -240,6 +240,8 @@ export component SettingsSheet inherits Rectangle {
                 for tab in SettingsTabsCopy.tabs : Rectangle {
                     width: 84px;
                     height: 34px;
+                    accessible-role: tab;
+                    accessible-label: tab.title;
                     border-radius: Theme.radius-sm;
                     background: root.tab == tab.id
                         ? Theme.surface-2 : Theme.bg;
@@ -620,6 +622,8 @@ export component SettingsSheet inherits Rectangle {
                     for item in ThemesCopy.items : Rectangle {
                         width: 138px;
                         height: 44px;
+                        accessible-role: button;
+                        accessible-label: item.title;
                         border-radius: Theme.radius-sm;
                         border-width: 1px;
                         border-color: root.theme == item.id ? Theme.accent : Theme.border;
@@ -656,6 +660,8 @@ export component SettingsSheet inherits Rectangle {
                     for item in ChatPatternsCopy.items : Rectangle {
                         horizontal-stretch: 1;
                         height: 36px;
+                        accessible-role: button;
+                        accessible-label: item.title;
                         border-radius: Theme.radius-sm;
                         border-width: 1px;
                         border-color: root.chat-pattern == item.id ? Theme.accent : Theme.border;

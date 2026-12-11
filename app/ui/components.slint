@@ -9,6 +9,7 @@ export component AppIcon inherits Image {
 }
 
 export component IconButton inherits Rectangle {
+    in property <string> label: "Button";
     in property <image> icon;
     in property <brush> tint: Theme.text-2;
     in property <length> button-size: 36px;
@@ -17,6 +18,8 @@ export component IconButton inherits Rectangle {
 
     width: button-size;
     height: button-size;
+    accessible-role: button;
+    accessible-label: root.label;
     border-radius: Theme.radius-sm;
     background: touch.pressed ? Theme.surface-2 : transparent;
 
@@ -37,6 +40,8 @@ export component IconButton inherits Rectangle {
 export component ComposeButton inherits Rectangle {
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: "Start something new";
     width: 40px;
     height: 40px;
     border-radius: 20px;
@@ -57,6 +62,8 @@ export component ComposeButton inherits Rectangle {
 export component PrimaryButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
+    accessible-role: button;
+    accessible-label: root.text;
     callback clicked();
 
     height: Theme.touch-target;
@@ -83,6 +90,8 @@ export component PrimaryButton inherits Rectangle {
 export component SecondaryButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
+    accessible-role: button;
+    accessible-label: root.text;
     in property <brush> tint: Theme.text;
     callback clicked();
 
@@ -151,6 +160,8 @@ export component MessageGutter inherits Rectangle {
 
     width: 26px;
     height: 26px;
+    accessible-role: button;
+    accessible-label: root.selection-mode ? "Select message" : "Message author";
     background: transparent;
 
     if root.path != "" : Avatar {
@@ -233,6 +244,8 @@ export component DropdownItem inherits Rectangle {
     callback clicked();
 
     height: 40px;
+    accessible-role: button;
+    accessible-label: root.label;
     border-radius: Theme.radius-sm;
     background: touch.pressed ? Theme.surface-2 : transparent;
     opacity: root.enabled ? 1 : 0.45;

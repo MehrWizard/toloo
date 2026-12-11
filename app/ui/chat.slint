@@ -461,6 +461,8 @@ export component ChatPane inherits Rectangle {
                                     spacing: 4px;
                                     for reaction in message.reactions : Rectangle {
                                         height: 24px;
+                                        accessible-role: button;
+                                        accessible-label: "React " + reaction.emoji;
                                         border-radius: 12px;
                                         border-width: 1px;
                                         border-color: reaction.mine ? Theme.accent : Theme.border;
@@ -679,6 +681,8 @@ export component ChatPane inherits Rectangle {
                         Rectangle {
                             width: 38px;
                             height: 38px;
+                            accessible-role: button;
+                            accessible-label: "Send message";
                             border-radius: 19px;
                             layout-order: root.rtl ? 0 : 2;
                             background: root.can-send
@@ -794,6 +798,8 @@ export component ChatPane inherits Rectangle {
                     for emoji in root.quick-reactions : Rectangle {
                         width: 38px;
                         height: 38px;
+                        accessible-role: button;
+                        accessible-label: "React " + emoji;
                         border-radius: Theme.radius-sm;
                         background: emoji-touch.pressed ? Theme.surface-2 : transparent;
                         Text {
