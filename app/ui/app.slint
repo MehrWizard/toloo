@@ -193,6 +193,15 @@ export component AppWindow inherits Window {
         - root.bottom-inset;
     private property <bool> can-back: root.feedback-open || root.sheet != 0
         || root.emoji-open || (root.phone && root.page == 1);
+    private property <bool> page-transitioning: false;
+    transition-timer := Timer {
+        interval: 200ms;
+        running: root.page-transitioning;
+        triggered => { root.page-transitioning = false; }
+    }
+    changed page => {
+        root.page-transitioning = true;
+    }
     init => {
         Theme.apply(root.theme);
     }
@@ -253,6 +262,7 @@ export component AppWindow inherits Window {
         }
 
         if root.phone : RoomsPane {
+            visible: root.page == 0 || root.page-transitioning;
             x: root.inset-left + (root.page == 0 ? 0px : -root.width);
             y: root.inset-top;
             animate x {
@@ -323,6 +333,7 @@ export component AppWindow inherits Window {
         }
 
         if root.phone : ChatPane {
+            visible: root.page == 1 || root.page-transitioning;
             x: root.inset-left + (root.page == 1 ? 0px : root.width);
             y: root.inset-top;
             animate x {
