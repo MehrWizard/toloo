@@ -1,1 +1,15 @@
-# Coverage exceptions are added after each uiprobe report triage.
+# Scoped exceptions for the engine-free geometry fixture. These flows are
+# covered by the native Xvfb scene baselines, not by this fixture's startup
+# and smoke passes.
+
+[[allow]]
+key = "chat.slint|ChatPane|*"
+reason = "message/room action menus are opened from popups; covered by the native scene matrix"
+
+[[allow]]
+key = "rooms.slint|RoomsPane|*"
+reason = "compose and room menus need popup interaction; covered by the native scene matrix"
+
+[[allow]]
+key = "sheets.slint|*"
+reason = "sheet actions depend on engine-backed callbacks; shell geometry is covered here"
