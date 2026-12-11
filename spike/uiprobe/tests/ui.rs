@@ -9,6 +9,10 @@ fn harness_window() -> Result<toloo_app::AppWindow, slint::PlatformError> {
 
 fn main() -> ExitCode {
     Harness::new()
+        .profile(
+            Profile::isolated()
+                .guard_paths(|| vec![toloo_app::default_data_dir()]),
+        )
         .sizes([(1120, 760), (900, 700), (640, 480)])
         .formats([Format::Markdown, Format::Html, Format::Text])
         .coverage(

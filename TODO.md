@@ -14,8 +14,14 @@ git. Current remaining work, in priority order:
 - [x] Fix the issues it found: text inputs now expose the placeholder as an
       accessible label, and settled offscreen phone panes are hidden so they
       are not reported as outside the window.
-- [ ] Add the uiprobe coverage gate and hooks for native dialogs/clipboard
-      after triaging the app's callbacks.
+- [x] Wire uiprobe hooks for the file picker, clipboard, and data directory;
+      the hooks scenario exercises the picker and clipboard.
+- [x] Enable the coverage gate. It currently inventories 94 interactive
+      elements, activates 19 in smoke, and reports 0 uncovered with 86
+      allow-listed popup/sheet flows. The allow-list is intentionally scoped to
+      flows covered by the native scene matrix.
+- [ ] Replace broad popup/sheet allow entries with scenarios that open each
+      menu and settings tab.
 
 ## 0.2.2 Native smoke follow-up
 
