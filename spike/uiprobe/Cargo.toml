@@ -11,6 +11,7 @@ publish = false
 [dev-dependencies]
 toloo-app = { path = "../../app", features = ["ui-harness"] }
 uiprobe = "=0.18.8"
+slint = "=1.18.1"
 
 [[test]]
 name = "ui"
