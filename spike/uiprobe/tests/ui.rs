@@ -25,11 +25,14 @@ fn main() -> ExitCode {
         .scenario("hooks", |ctx| {
             let app = ctx.launch(harness_window)?;
             let path = PathBuf::from("/tmp/toloo-uiprobe-input.txt");
+            let save = PathBuf::from("/tmp/toloo-uiprobe-export.txt");
             std::fs::write(&path, "uiprobe import").expect("fixture file");
             ctx.hooks().queue_pick(path);
-            app.invoke_open_file();
-            ctx.hooks().take_picker_failures();
-            app.invoke_copy_text("uiprobe clipboard".into());
+            ctx.hooks().queue_pick(save);
+            toloo_app::harness_exercise_hooks();
+            if !ctx.hooks().take_picker_failures().is_empty() {
+                return Err(Finding::simple("hooks", "picker queue was not consumed"));
+            }
             let writes = ctx.hooks().take_clipboard_writes();
             if !writes.iter().any(|text| text == "uiprobe clipboard") {
                 return Err(Finding::simple("hooks", "clipboard write was not captured"));

@@ -147,7 +147,7 @@ pub fn save_attachment_path(name: &str, source: &std::path::Path) -> Result<Opti
     #[cfg(not(target_os = "android"))]
     {
         #[cfg(feature = "ui-harness")]
-        let picked = uiprobe_hooks::picker::next("Save attachment");
+        let picked = uiprobe_hooks::picker::next(name);
         #[cfg(not(feature = "ui-harness"))]
         let picked = rfd::FileDialog::new().set_file_name(name).save_file();
         let Some(path) = picked else {
@@ -189,7 +189,7 @@ pub fn save_text_file(name: &str, text: &str) -> Result<Option<String>> {
     #[cfg(not(target_os = "android"))]
     {
         #[cfg(feature = "ui-harness")]
-        let picked = uiprobe_hooks::picker::next("Save file");
+        let picked = uiprobe_hooks::picker::next(name);
         #[cfg(not(feature = "ui-harness"))]
         let picked = rfd::FileDialog::new()
             .set_file_name(name)

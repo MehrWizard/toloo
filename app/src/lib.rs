@@ -1298,6 +1298,14 @@ fn run_ui(
     Ok(())
 }
 
+/// Exercise the platform hooks without a UI event loop.
+#[cfg(feature = "ui-harness")]
+pub fn harness_exercise_hooks() {
+    let _ = platform::open_text_file();
+    let _ = platform::save_text_file("toloo-export.txt", "uiprobe export");
+    let _ = platform::copy_text("uiprobe clipboard");
+}
+
 /// A populated, engine-free window for the uiprobe integration spike.
 #[cfg(feature = "ui-harness")]
 pub fn harness_window() -> std::result::Result<AppWindow, slint::PlatformError> {
