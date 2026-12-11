@@ -16,12 +16,14 @@ git. Current remaining work, in priority order:
       are not reported as outside the window.
 - [x] Wire uiprobe hooks for the file picker, clipboard, and data directory;
       the hooks scenario exercises the picker and clipboard.
-- [x] Enable the coverage gate. It currently inventories 94 interactive
-      elements, activates 19 in smoke, and reports 0 uncovered with 86
-      allow-listed popup/sheet flows. The allow-list is intentionally scoped to
-      flows covered by the native scene matrix.
-- [ ] Replace broad popup/sheet allow entries with scenarios that open each
-      menu and settings tab.
+- [x] Enable the coverage gate. Scenarios now open both room menus, both
+      message-menu variants, the compose menu, every sheet, the settings tabs
+      in both vault/notification states, the emoji panel, phone navigation,
+      selection, and both lock modes. It inventories 94 interactive elements,
+      reaches all of them, and reports 0 uncovered.
+- [x] Replace the broad allow entries. One narrow exception remains: "Remove
+      identity from this device" sits below the settings sheet's scroll fold
+      and is not reachable without pointer scrolling.
 
 ## 0.2.2 Native smoke follow-up
 

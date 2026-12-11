@@ -114,8 +114,12 @@ contract.
   Slint window on the testing backend at three sizes, checks geometry,
   overlap, zero-size and accessible-label invariants, clicks every control,
   and runs a coverage gate. File picker, clipboard, and data-directory calls
-  go through `uiprobe-hooks`. It reports 0 findings with popup/sheet coverage
-  allow-listed until dedicated scenarios replace those entries.
+  go through `uiprobe-hooks`. Scenarios open the room, message, and compose
+  menus, every sheet, each settings tab and state, the emoji panel, phone
+  navigation, selection mode, and both lock modes; all 94 interactive
+  elements are reached. One narrow allow entry covers a control below the
+  settings scroll fold. Custom controls expose `accessible-action-default` so
+  the gate activates them the way assistive technology would.
 - **Native smoke + baseline**: `App → Native UI smoke (Xvfb)` seeds the
   deterministic fixture vault, launches the Slint app with
   `SLINT_BACKEND=winit-software`, and compares one inbox scene per theme with
