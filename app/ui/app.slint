@@ -40,6 +40,7 @@ export component AppWindow inherits Window {
     in property <string> chat-pattern: "dots";
     in property <bool> animations: true;
     in property <bool> fixture-edit: false;
+    in property <bool> fixture-selection: false;
     in property <bool> warming: false;
     in property <bool> transfer-active: false;
     in property <string> transfer-label: "";
@@ -346,6 +347,7 @@ export component AppWindow inherits Window {
             chat-pattern: root.chat-pattern;
             animations: root.animations;
             fixture-edit: root.fixture-edit;
+            fixture-selection: root.fixture-selection;
             dm-mode: root.dm-mode;
             room-name: root.dm-mode ? root.active-dm-name : root.active-room;
             room-id: root.dm-mode ? root.active-dm-key : root.room-key;
@@ -492,6 +494,7 @@ export component AppWindow inherits Window {
                 chat-pattern: root.chat-pattern;
                 animations: root.animations;
                 fixture-edit: root.fixture-edit;
+                fixture-selection: root.fixture-selection;
                 dm-mode: root.dm-mode;
                 room-name: root.dm-mode ? root.active-dm-name : root.active-room;
                 room-id: root.dm-mode ? root.active-dm-key : root.room-key;
@@ -612,7 +615,7 @@ export component AppWindow inherits Window {
                     padding-right: 6px;
                     spacing: 2px;
                     cross-axis-alignment: center;
-                    for category in root.emoji-categories : Rectangle {
+                    for category in root.emoji-categories : emoji-category-tab := Rectangle {
                         horizontal-stretch: 1;
                         height: 34px;
                         accessible-role: AccessibleRole.tab;
@@ -658,7 +661,7 @@ export component AppWindow inherits Window {
                         flex-wrap: wrap;
                         alignment: start;
 
-                        for emoji in root.emoji-results : Rectangle {
+                        for emoji in root.emoji-results : emoji-key := Rectangle {
                             width: 42px;
                             height: 42px;
                             accessible-role: AccessibleRole.button;
@@ -1023,7 +1026,7 @@ export component AppWindow inherits Window {
                     horizontal-alignment: center;
                 }
 
-                PrimaryButton {
+                lock-submit := PrimaryButton {
                     text: root.lock-mode == "setup" ? "Encrypt and continue" : "Unlock";
                     enabled: root.lock-passphrase != ""
                         && (root.lock-mode != "setup" || root.lock-passphrase == root.lock-confirm);

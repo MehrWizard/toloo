@@ -21,6 +21,7 @@ export component ChatPane inherits Rectangle {
     in property <string> chat-pattern: "none";
     in property <bool> animations: true;
     in property <bool> fixture-edit: false;
+    in property <bool> fixture-selection: false;
     in-out property <string> message-input: "";
     in-out property <bool> emoji-open: false;
     in-out property <int> focus-request: 0;
@@ -190,10 +191,23 @@ export component ChatPane inherits Rectangle {
         root.apply-fixture-edit();
     }
 
+    public function apply-fixture-selection() {
+        if (!root.fixture-selection || root.selected-eids.length > 0
+            || root.messages.length == 0) {
+            return;
+        }
+        root.selected-eids = [root.messages[root.messages.length - 1].eid];
+    }
+
+    changed fixture-selection => {
+        root.apply-fixture-selection();
+    }
+
     changed messages => {
         if (root.fixture-edit && !root.fixture-edit-done) {
             root.apply-fixture-edit();
         }
+        root.apply-fixture-selection();
     }
 
     public function jump-to-bottom() {
@@ -263,6 +277,7 @@ export component ChatPane inherits Rectangle {
 
                 if root.show-back : IconButton {
                     icon: @image-url("../../assets/icons/back.svg");
+                    label: "Back";
                     tint: Theme.text-2;
                     layout-order: root.rtl ? 10 : 0;
                     clicked => { root.back(); }
@@ -306,6 +321,7 @@ export component ChatPane inherits Rectangle {
                 }
                 if root.has-room && (!root.show-back || root.dm-mode) : IconButton {
                     icon: @image-url("../../assets/icons/sync.svg");
+                    label: "Sync messages";
                     tint: Theme.text-2;
                     clicked => {
                         if root.dm-mode {
@@ -317,16 +333,19 @@ export component ChatPane inherits Rectangle {
                 }
                 if root.has-room && !root.show-back && !root.dm-mode : IconButton {
                     icon: @image-url("../../assets/icons/share.svg");
+                    label: "Share invite";
                     tint: Theme.text-2;
                     clicked => { root.share-room(); }
                 }
                 if root.has-room && !root.show-back && !root.dm-mode : IconButton {
                     icon: @image-url("../../assets/icons/export.svg");
+                    label: "Export messages";
                     tint: Theme.text-2;
                     clicked => { root.export-room(); }
                 }
                 if root.has-room && !root.dm-mode : room-more := IconButton {
                     icon: @image-url("../../assets/icons/more.svg");
+                    label: "Room actions";
                     tint: Theme.text-2;
                     clicked => {
                         root.room-menu-x = room-more.absolute-position.x - root.absolute-position.x
@@ -338,6 +357,7 @@ export component ChatPane inherits Rectangle {
                 }
                 IconButton {
                     icon: @image-url("../../assets/icons/settings.svg");
+                    label: "Settings";
                     tint: Theme.muted;
                     clicked => { root.open-settings(); }
                 }
@@ -405,7 +425,7 @@ export component ChatPane inherits Rectangle {
                         ? (root.rtl ? start : end)
                         : (root.rtl ? end : start);
 
-                    if !message.mine : MessageGutter {
+                    if !message.mine : author-gutter := MessageGutter {
                         label: message.author-initial;
                         path: message.grouped ? "" : message.avatar-path;
                         palette: message.avatar-palette;
@@ -459,7 +479,7 @@ export component ChatPane inherits Rectangle {
                                 }
                                 if message.reactions.length > 0 : HorizontalLayout {
                                     spacing: 4px;
-                                    for reaction in message.reactions : Rectangle {
+                                    for reaction in message.reactions : reaction-chip := Rectangle {
                                         height: 24px;
                                         accessible-role: AccessibleRole.button;
                                         accessible-label: "React " + reaction.emoji;
@@ -508,6 +528,7 @@ export component ChatPane inherits Rectangle {
                                     }
                                     message-more := IconButton {
                                         icon: @image-url("../../assets/icons/more.svg");
+                                        label: "Message actions";
                                         tint: Theme.muted;
                                         button-size: 32px;
                                         clicked => {
@@ -529,7 +550,7 @@ export component ChatPane inherits Rectangle {
                             }
                         }
                     }
-                    if message.mine : MessageGutter {
+                    if message.mine : self-gutter := MessageGutter {
                         label: message.author-initial;
                         path: message.grouped ? "" : message.avatar-path;
                         palette: message.avatar-palette;
@@ -648,6 +669,7 @@ export component ChatPane inherits Rectangle {
                         cross-axis-alignment: center;
                         emoji-button := IconButton {
                             icon: @image-url("../../assets/icons/emoji.svg");
+                            label: "Emoji";
                             tint: input-field.focused ? Theme.text : Theme.text-2;
                             button-size: 40px;
                             layout-order: root.rtl ? 2 : 0;
@@ -734,6 +756,7 @@ export component ChatPane inherits Rectangle {
 
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Clear selection";
                 tint: Theme.text-2;
                 clicked => { root.clear-selected(); }
             }
@@ -747,6 +770,7 @@ export component ChatPane inherits Rectangle {
             Rectangle { horizontal-stretch: 1; min-width: 1px; }
             IconButton {
                 icon: @image-url("../../assets/icons/copy.svg");
+                label: "Copy selected";
                 tint: Theme.text-2;
                 clicked => {
                     root.copy-selected(root.selected-eids);
@@ -755,6 +779,7 @@ export component ChatPane inherits Rectangle {
             }
             if !root.dm-mode : IconButton {
                 icon: @image-url("../../assets/icons/trash.svg");
+                label: "Delete selected";
                 tint: Theme.danger;
                 clicked => {
                     root.delete-selected(root.selected-eids);

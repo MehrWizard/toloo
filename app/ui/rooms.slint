@@ -142,7 +142,7 @@ export component RoomsPane inherits Rectangle {
                 padding-bottom: 5px;
                 spacing: 4px;
 
-                for tab in SidebarTabsCopy.tabs : Rectangle {
+                for tab in SidebarTabsCopy.tabs : sidebar-tab-choice := Rectangle {
                     horizontal-stretch: 1;
                     height: 34px;
                     accessible-role: AccessibleRole.tab;
@@ -297,6 +297,7 @@ export component RoomsPane inherits Rectangle {
                         }
                         if room.kind == "room" : IconButton {
                             icon: @image-url("../../assets/icons/more.svg");
+                            label: "Room actions";
                             tint: Theme.muted;
                             button-size: 28px;
                             layout-order: root.rtl ? 0 : 3;

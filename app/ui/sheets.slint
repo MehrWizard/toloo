@@ -40,6 +40,7 @@ export component AddRoomSheet inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
@@ -99,6 +100,7 @@ export component DmSheet inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
@@ -226,6 +228,7 @@ export component SettingsSheet inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
@@ -237,7 +240,7 @@ export component SettingsSheet inherits Rectangle {
             horizontal-scrollbar-policy: always-off;
             HorizontalLayout {
                 spacing: 4px;
-                for tab in SettingsTabsCopy.tabs : Rectangle {
+                for tab in SettingsTabsCopy.tabs : settings-tab-choice := Rectangle {
                     width: 84px;
                     height: 34px;
                     accessible-role: AccessibleRole.tab;
@@ -489,6 +492,7 @@ export component SettingsSheet inherits Rectangle {
                         }
                         IconButton {
                             icon: @image-url("../../assets/icons/trash.svg");
+                            label: "Remove relay";
                             tint: Theme.danger;
                             button-size: 32px;
                             clicked => { root.remove-relay(relay.url); }
@@ -555,7 +559,7 @@ export component SettingsSheet inherits Rectangle {
                         placeholder: "17701";
                         enabled: !root.host-running;
                     }
-                    SecondaryButton {
+                    host-proto-button := SecondaryButton {
                         text: root.host-proto;
                         enabled: !root.host-running;
                         clicked => { root.host-proto = root.host-proto == "ws" ? "http" : "ws"; }
@@ -570,7 +574,7 @@ export component SettingsSheet inherits Rectangle {
                     text: "Start relay host";
                     clicked => { root.start-host(root.host-port, root.host-proto); }
                 }
-                SecondaryButton {
+                host-auto-start-button := SecondaryButton {
                     text: root.host-auto-start ? "Auto-start relay: on" : "Auto-start relay: off";
                     clicked => {
                         root.set-host-auto-start(!root.host-auto-start,
@@ -589,17 +593,17 @@ export component SettingsSheet inherits Rectangle {
                 spacing: 10px;
                 Divider {}
                 FieldLabel { text: SettingsCopy.notifications; }
-                SecondaryButton {
+                notifications-toggle := SecondaryButton {
                     text: root.notifications-enabled ? "Notifications: on" : "Notifications: off";
                     clicked => { root.set-notifications(!root.notifications-enabled); }
                 }
                 if root.notifications-enabled : VerticalLayout {
                     spacing: 8px;
-                    SecondaryButton {
+                    notify-sender-toggle := SecondaryButton {
                         text: root.notify-sender ? "Sender names: shown" : "Sender names: hidden";
                         clicked => { root.set-notify-sender(!root.notify-sender); }
                     }
-                    SecondaryButton {
+                    notify-preview-toggle := SecondaryButton {
                         text: root.notify-preview ? "Message preview: shown" : "Message preview: hidden";
                         clicked => { root.set-notify-preview(!root.notify-preview); }
                     }
@@ -619,7 +623,7 @@ export component SettingsSheet inherits Rectangle {
                     spacing: 6px;
                     flex-wrap: wrap;
                     alignment: start;
-                    for item in ThemesCopy.items : Rectangle {
+                    for item in ThemesCopy.items : theme-choice := Rectangle {
                         width: 138px;
                         height: 44px;
                         accessible-role: AccessibleRole.button;
@@ -657,7 +661,7 @@ export component SettingsSheet inherits Rectangle {
                 FieldLabel { text: "CHAT BACKGROUND"; }
                 HorizontalLayout {
                     spacing: 6px;
-                    for item in ChatPatternsCopy.items : Rectangle {
+                    for item in ChatPatternsCopy.items : pattern-choice := Rectangle {
                         horizontal-stretch: 1;
                         height: 36px;
                         accessible-role: AccessibleRole.button;
@@ -682,11 +686,11 @@ export component SettingsSheet inherits Rectangle {
                     }
                 }
                 FieldLabel { text: SettingsCopy.layout; }
-                SecondaryButton {
+                rtl-toggle := SecondaryButton {
                     text: root.rtl ? "Right-to-left: on" : "Right-to-left: off";
                     clicked => { root.set-rtl(!root.rtl); }
                 }
-                SecondaryButton {
+                motion-toggle := SecondaryButton {
                     text: root.animations ? "Motion: full" : "Motion: reduced";
                     clicked => { root.set-animations(!root.animations); }
                 }
@@ -785,6 +789,7 @@ export component RenameSheet inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
@@ -844,6 +849,7 @@ export component AlertSheet inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
@@ -894,6 +900,7 @@ export component ExportSheet inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
@@ -976,6 +983,7 @@ export component ImportSheet inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
