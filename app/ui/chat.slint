@@ -705,6 +705,7 @@ export component ChatPane inherits Rectangle {
                             height: 38px;
                             accessible-role: AccessibleRole.button;
                             accessible-label: "Send message";
+                            accessible-action-default => { send-touch.clicked(); }
                             border-radius: 19px;
                             layout-order: root.rtl ? 0 : 2;
                             background: root.can-send
@@ -717,7 +718,7 @@ export component ChatPane inherits Rectangle {
                                 y: (parent.height - self.height) / 2;
                                 tint: root.can-send ? #1a0d08 : Theme.muted;
                             }
-                            TouchArea {
+                            send-touch := TouchArea {
                                 enabled: root.can-send;
                                 clicked => {
                                     if (root.editing-eid != "") {
@@ -820,11 +821,12 @@ export component ChatPane inherits Rectangle {
                 if !root.dm-mode : HorizontalLayout {
                     height: 40px;
                     spacing: 2px;
-                    for emoji in root.quick-reactions : Rectangle {
+                    for emoji in root.quick-reactions : quick-reaction := Rectangle {
                         width: 38px;
                         height: 38px;
                         accessible-role: AccessibleRole.button;
                         accessible-label: "React " + emoji;
+                        accessible-action-default => { emoji-touch.clicked(); }
                         border-radius: Theme.radius-sm;
                         background: emoji-touch.pressed ? Theme.surface-2 : transparent;
                         Text {

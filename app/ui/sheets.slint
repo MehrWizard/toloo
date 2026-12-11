@@ -245,6 +245,7 @@ export component SettingsSheet inherits Rectangle {
                     height: 34px;
                     accessible-role: AccessibleRole.tab;
                     accessible-label: tab.title;
+                    accessible-action-default => { settings-tab-touch.clicked(); }
                     border-radius: Theme.radius-sm;
                     background: root.tab == tab.id
                         ? Theme.surface-2 : Theme.bg;
@@ -258,7 +259,7 @@ export component SettingsSheet inherits Rectangle {
                         width: 100%;
                         height: 100%;
                     }
-                    TouchArea {
+                    settings-tab-touch := TouchArea {
                         clicked => { root.tab = tab.id; }
                     }
                 }
@@ -628,6 +629,7 @@ export component SettingsSheet inherits Rectangle {
                         height: 44px;
                         accessible-role: AccessibleRole.button;
                         accessible-label: item.title;
+                        accessible-action-default => { theme-touch.clicked(); }
                         border-radius: Theme.radius-sm;
                         border-width: 1px;
                         border-color: root.theme == item.id ? Theme.accent : Theme.border;
@@ -653,7 +655,7 @@ export component SettingsSheet inherits Rectangle {
                                 horizontal-stretch: 1;
                             }
                         }
-                        TouchArea {
+                        theme-touch := TouchArea {
                             clicked => { root.set-theme(item.id); }
                         }
                     }
@@ -666,6 +668,7 @@ export component SettingsSheet inherits Rectangle {
                         height: 36px;
                         accessible-role: AccessibleRole.button;
                         accessible-label: item.title;
+                        accessible-action-default => { pattern-touch.clicked(); }
                         border-radius: Theme.radius-sm;
                         border-width: 1px;
                         border-color: root.chat-pattern == item.id ? Theme.accent : Theme.border;
@@ -680,7 +683,7 @@ export component SettingsSheet inherits Rectangle {
                             width: 100%;
                             height: 100%;
                         }
-                        TouchArea {
+                        pattern-touch := TouchArea {
                             clicked => { root.set-chat-pattern(item.id); }
                         }
                     }

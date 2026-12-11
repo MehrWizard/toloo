@@ -1,3 +1,7 @@
-# Every interactive element is reached by a scenario in `tests/ui.rs`.
-# Add a scoped entry here only when a state genuinely cannot be reached from
-# the engine-free fixture, with the reason on the entry.
+# The remove-identity action is the last control in the Security tab and sits
+# below the 620px settings sheet's scroll fold. The native scene matrix captures
+# the settings tabs; this fixture cannot scroll the ScrollView without pointer
+# input, so the control is unreachable here.
+[[allow]]
+key = "sheets.slint|SettingsSheet|\"Remove identity from this device\""
+reason = "below the settings scroll fold in the engine-free fixture"

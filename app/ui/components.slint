@@ -20,6 +20,7 @@ export component IconButton inherits Rectangle {
     height: button-size;
     accessible-role: AccessibleRole.button;
     accessible-label: root.label;
+    accessible-action-default => { touch.clicked(); }
     border-radius: Theme.radius-sm;
     background: touch.pressed ? Theme.surface-2 : transparent;
 
@@ -42,6 +43,7 @@ export component ComposeButton inherits Rectangle {
 
     accessible-role: AccessibleRole.button;
     accessible-label: "Start something new";
+    accessible-action-default => { touch.clicked(); }
     width: 40px;
     height: 40px;
     border-radius: 20px;
@@ -64,6 +66,7 @@ export component PrimaryButton inherits Rectangle {
     in property <bool> enabled: true;
     accessible-role: AccessibleRole.button;
     accessible-label: root.text;
+    accessible-action-default => { touch.clicked(); }
     callback clicked();
 
     height: Theme.touch-target;
@@ -92,6 +95,7 @@ export component SecondaryButton inherits Rectangle {
     in property <bool> enabled: true;
     accessible-role: AccessibleRole.button;
     accessible-label: root.text;
+    accessible-action-default => { touch.clicked(); }
     in property <brush> tint: Theme.text;
     callback clicked();
 
@@ -162,6 +166,7 @@ export component MessageGutter inherits Rectangle {
     height: 26px;
     accessible-role: AccessibleRole.button;
     accessible-label: root.selection-mode ? "Select message" : "Message author";
+    accessible-action-default => { touch.clicked(); }
     background: transparent;
 
     if root.path != "" : Avatar {
@@ -246,6 +251,7 @@ export component DropdownItem inherits Rectangle {
     height: 40px;
     accessible-role: AccessibleRole.button;
     accessible-label: root.label;
+    accessible-action-default => { touch.clicked(); }
     border-radius: Theme.radius-sm;
     background: touch.pressed ? Theme.surface-2 : transparent;
     opacity: root.enabled ? 1 : 0.45;

@@ -147,6 +147,7 @@ export component RoomsPane inherits Rectangle {
                     height: 34px;
                     accessible-role: AccessibleRole.tab;
                     accessible-label: tab.title;
+                    accessible-action-default => { tab-touch.clicked(); }
                     border-radius: Theme.radius-sm;
                     background: root.sidebar-tab == tab.id
                         ? Theme.surface-2 : transparent;
@@ -161,7 +162,7 @@ export component RoomsPane inherits Rectangle {
                         width: 100%;
                         height: 100%;
                     }
-                    TouchArea {
+                    tab-touch := TouchArea {
                         clicked => {
                             root.sidebar-tab = tab.id;
                             if (tab.id != "messages") {
@@ -375,6 +376,7 @@ export component RoomsPane inherits Rectangle {
     fab := Rectangle {
         accessible-role: AccessibleRole.button;
         accessible-label: "Start something new";
+        accessible-action-default => { fab-touch.clicked(); }
         visible: root.sidebar-tab == "messages";
         x: root.rtl ? 14px : root.width - 66px;
         y: root.height - 66px;
