@@ -130,6 +130,9 @@ bash app/scripts/native-scenes.sh /tmp/toloo-ui /tmp/toloo-ui-shots
 If a baseline is missing, the script writes it; review and commit the matching
 `app/tests/baselines/native-*.png` file.
 
+`App → uiprobe geometry/smoke` runs the engine-free fixture window on Slint's
+testing backend at three window sizes and runs a click-everything smoke pass.
+
 `App → Desktop portal smoke (Xvfb)` validates the Linux portal file dialog and
 notification path against `xdg-desktop-portal-gtk` and Dunst.
 

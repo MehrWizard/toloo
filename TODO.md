@@ -4,6 +4,19 @@ The original spec-gap tracker (Feb 2026) is retired; all Relay-conformance
 gaps it tracked were implemented or consciously removed. History lives in
 git. Current remaining work, in priority order:
 
+## 0.2.6 uiprobe UI probing
+
+- [x] Add a detached `spike/uiprobe` crate using uiprobe 0.18.8 against the
+      pinned Slint 1.18.1.
+- [x] Add a feature-gated, engine-free fixture window and CI startup sweep at
+      1120x760, 900x700, and 640x480 plus a click-everything smoke pass.
+- [x] Gate the uiprobe job; it currently reports **0 findings**.
+- [x] Fix the issues it found: text inputs now expose the placeholder as an
+      accessible label, and settled offscreen phone panes are hidden so they
+      are not reported as outside the window.
+- [ ] Add the uiprobe coverage gate and hooks for native dialogs/clipboard
+      after triaging the app's callbacks.
+
 ## 0.2.2 Native smoke follow-up
 
 - [x] Native Xvfb UI smoke with a seeded fixture vault, visible-window check,

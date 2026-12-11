@@ -104,9 +104,8 @@ jobs:
           if-no-files-found: ignore
 
   ui-probe:
-    name: uiprobe geometry/smoke spike
+    name: uiprobe geometry/smoke
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -122,7 +121,6 @@ jobs:
       - name: Run uiprobe spike
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/uiprobe-target
-          UIPROBE_ALLOW_FAIL: "1"
           UIPROBE_FORMATS: html,md,txt
         run: |
           cargo test --manifest-path spike/uiprobe/Cargo.toml --test ui

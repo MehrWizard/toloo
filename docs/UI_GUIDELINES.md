@@ -110,6 +110,10 @@ contract.
   missing baselines, which must be reviewed and committed.
 - **Screenshots**: set `TOLOO_E2E_ARTIFACTS=/path` to capture `inbox.png` and
   `chat.png` from the E2E run for visual review.
+- **uiprobe structural gate**: `App → uiprobe geometry/smoke` runs the real
+  Slint window on the testing backend at three sizes, checks geometry,
+  overlap, zero-size and accessible-label invariants, and clicks every
+  control once. It currently reports 0 findings.
 - **Native smoke + baseline**: `App → Native UI smoke (Xvfb)` seeds the
   deterministic fixture vault, launches the Slint app with
   `SLINT_BACKEND=winit-software`, and compares one inbox scene per theme with
