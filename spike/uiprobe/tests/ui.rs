@@ -18,6 +18,8 @@ fn main() -> ExitCode {
         )
         .scenario("startup", |ctx| {
             let app = ctx.launch(harness_window)?;
+            let labels = ctx.view(&app).labels();
+            eprintln!("uiprobe labels: {} {:?}", labels.len(), labels);
             ctx.sweep_at_sizes(&app, "startup");
             ctx.shutdown(app);
             Ok(())
