@@ -296,6 +296,10 @@ fn migrate_legacy_dir(old: PathBuf, new: PathBuf) -> PathBuf {
 }
 
 pub fn default_data_dir() -> PathBuf {
+    #[cfg(feature = "ui-harness")]
+    if let Some(path) = uiprobe_hooks::paths::data_dir() {
+        return path;
+    }
     if let Some(path) =
         std::env::var_os("TOLOO_APP_DATA_DIR").or_else(|| std::env::var_os("TOLOO_NATIVE_DATA_DIR"))
     {
@@ -1401,6 +1405,18 @@ pub fn harness_window() -> std::result::Result<AppWindow, slint::PlatformError> 
             .map(slint::SharedString::from)
             .collect::<Vec<_>>(),
     )));
+    ui.on_open_file(|| {
+        let _ = platform::open_text_file();
+    });
+    ui.on_save_file(|text, _kind| {
+        let _ = platform::save_text_file("toloo-export.txt", text.as_str());
+    });
+    ui.on_copy_text(|text| {
+        let _ = platform::copy_text(text.as_str());
+    });
+    ui.on_share_text(|text| {
+        let _ = platform::share_text(text.as_str(), "Toloo");
+    });
     Ok(ui)
 }
 

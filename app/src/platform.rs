@@ -59,6 +59,10 @@ pub fn copy_text(text: &str) -> Result<()> {
     }
     #[cfg(not(target_os = "android"))]
     {
+        #[cfg(feature = "ui-harness")]
+        if uiprobe_hooks::clipboard::capture(text) {
+            return Ok(());
+        }
         let mut clipboard = arboard::Clipboard::new()?;
         clipboard.set_text(text.to_owned())?;
         Ok(())
@@ -73,10 +77,13 @@ pub fn open_text_file() -> Result<Option<String>> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let Some(path) = rfd::FileDialog::new()
+        #[cfg(feature = "ui-harness")]
+        let picked = uiprobe_hooks::picker::next("Open file");
+        #[cfg(not(feature = "ui-harness"))]
+        let picked = rfd::FileDialog::new()
             .add_filter("Toloo files", &["toloo", "json", "txt"])
-            .pick_file()
-        else {
+            .pick_file();
+        let Some(path) = picked else {
             return Ok(None);
         };
         let size = std::fs::metadata(&path)
@@ -100,7 +107,11 @@ pub fn pick_attachment() -> Result<Option<PickedAttachment>> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let Some(path) = rfd::FileDialog::new().pick_file() else {
+        #[cfg(feature = "ui-harness")]
+        let picked = uiprobe_hooks::picker::next("Open attachment");
+        #[cfg(not(feature = "ui-harness"))]
+        let picked = rfd::FileDialog::new().pick_file();
+        let Some(path) = picked else {
             return Ok(None);
         };
         let size = std::fs::metadata(&path)
@@ -135,7 +146,11 @@ pub fn save_attachment_path(name: &str, source: &std::path::Path) -> Result<Opti
     }
     #[cfg(not(target_os = "android"))]
     {
-        let Some(path) = rfd::FileDialog::new().set_file_name(name).save_file() else {
+        #[cfg(feature = "ui-harness")]
+        let picked = uiprobe_hooks::picker::next("Save attachment");
+        #[cfg(not(feature = "ui-harness"))]
+        let picked = rfd::FileDialog::new().set_file_name(name).save_file();
+        let Some(path) = picked else {
             return Ok(None);
         };
         std::fs::copy(source, &path).with_context(|| format!("writing {}", path.display()))?;
@@ -173,11 +188,14 @@ pub fn save_text_file(name: &str, text: &str) -> Result<Option<String>> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let Some(path) = rfd::FileDialog::new()
+        #[cfg(feature = "ui-harness")]
+        let picked = uiprobe_hooks::picker::next("Save file");
+        #[cfg(not(feature = "ui-harness"))]
+        let picked = rfd::FileDialog::new()
             .set_file_name(name)
             .add_filter("Toloo files", &["toloo", "json", "txt", "key"])
-            .save_file()
-        else {
+            .save_file();
+        let Some(path) = picked else {
             return Ok(None);
         };
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;

@@ -7448,6 +7448,7 @@ dependencies = [
  "tokio",
  "toloo-core",
  "toloo-lib",
+ "uiprobe-hooks",
 ]
 
 [[package]]
@@ -9434,3 +9435,9 @@ dependencies = [
  "syn 3.0.9",
  "winnow 1.0.4",
 ]
+
+[[package]]
+name = "uiprobe-hooks"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a72798f89df62d0b36fe991f07fd443e7392ddce89f1fa7869b62e02479d4abf"
