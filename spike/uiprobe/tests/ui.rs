@@ -12,7 +12,9 @@ fn main() -> ExitCode {
         .sizes([(1120, 760), (900, 700), (640, 480)])
         .formats([Format::Markdown, Format::Html, Format::Text])
         .coverage(
-            Coverage::scan("ui")
+            Coverage::scan(
+                std::fs::canonicalize("../../app/ui").expect("app/ui fixture path"),
+            )
                 .allow_file("coverage_allow.toml")
                 .gate_when(GateRule::Always),
         )
