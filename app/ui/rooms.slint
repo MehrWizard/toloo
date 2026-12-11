@@ -145,7 +145,7 @@ export component RoomsPane inherits Rectangle {
                 for tab in SidebarTabsCopy.tabs : Rectangle {
                     horizontal-stretch: 1;
                     height: 34px;
-                    accessible-role: tab;
+                    accessible-role: AccessibleRole.tab;
                     accessible-label: tab.title;
                     border-radius: Theme.radius-sm;
                     background: root.sidebar-tab == tab.id
@@ -372,7 +372,7 @@ export component RoomsPane inherits Rectangle {
     }
 
     fab := Rectangle {
-        accessible-role: button;
+        accessible-role: AccessibleRole.button;
         accessible-label: "Start something new";
         visible: root.sidebar-tab == "messages";
         x: root.rtl ? 14px : root.width - 66px;

@@ -615,7 +615,7 @@ export component AppWindow inherits Window {
                     for category in root.emoji-categories : Rectangle {
                         horizontal-stretch: 1;
                         height: 34px;
-                        accessible-role: tab;
+                        accessible-role: AccessibleRole.tab;
                         accessible-label: category.title;
                         border-radius: Theme.radius-sm;
                         background: root.emoji-category == category.id
@@ -661,7 +661,7 @@ export component AppWindow inherits Window {
                         for emoji in root.emoji-results : Rectangle {
                             width: 42px;
                             height: 42px;
-                            accessible-role: button;
+                            accessible-role: AccessibleRole.button;
                             accessible-label: emoji;
                             border-radius: Theme.radius-sm;
                             background: emoji-touch.pressed ? Theme.surface-2 : transparent;
