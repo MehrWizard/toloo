@@ -103,6 +103,37 @@ jobs:
           path: ${{ runner.temp }}/toloo-portal/
           if-no-files-found: ignore
 
+  ui-probe:
+    name: uiprobe geometry/smoke spike
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: native-uiprobe
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libfontconfig1-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libgl1-mesa-dev
+      - name: Run uiprobe spike
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/uiprobe-target
+          UIPROBE_ALLOW_FAIL: "1"
+          UIPROBE_FORMATS: html,md,txt
+        run: |
+          cargo test --manifest-path spike/uiprobe/Cargo.toml --test ui
+      - name: Upload uiprobe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toloo-uiprobe
+          path: ${{ runner.temp }}/uiprobe-target/uiprobe/
+          if-no-files-found: ignore
+
   desktop:
     name: Build app (${{ matrix.artifact }})
     runs-on: ${{ matrix.os }}

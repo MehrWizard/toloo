@@ -1294,6 +1294,116 @@ fn run_ui(
     Ok(())
 }
 
+/// A populated, engine-free window for the uiprobe integration spike.
+#[cfg(feature = "ui-harness")]
+pub fn harness_window() -> std::result::Result<AppWindow, slint::PlatformError> {
+    let ui = AppWindow::new()?;
+    let mut state = UiState::new(&ui);
+    let avatar_a = toloo_lib::base64url::encode(
+        &toloo_lib::crypto::ed25519_pub_from_seed(&[1u8; 32]).unwrap(),
+    );
+    let avatar_b = toloo_lib::base64url::encode(
+        &toloo_lib::crypto::ed25519_pub_from_seed(&[2u8; 32]).unwrap(),
+    );
+    let mut snapshot = engine::Snapshot::default();
+    snapshot.has_identity = true;
+    snapshot.identity_label = "Alice".to_owned();
+    snapshot.identity_initial = "A".to_owned();
+    snapshot.identity_sig_pub = avatar_a.clone();
+    snapshot.identity_enc_pub = avatar_b.clone();
+    snapshot.network_label = "1 relay".to_owned();
+    snapshot.active_room = "Fireflies".to_owned();
+    snapshot.active_room_id = "harness-room".to_owned();
+    snapshot.room_key = "harness-key".to_owned();
+    snapshot.room_initial = "F".to_owned();
+    snapshot.room_has_key = true;
+    snapshot.members_label = "2 members".to_owned();
+    snapshot.latency_ms = 42;
+    snapshot.theme = "ember".to_owned();
+    snapshot.chat_pattern = "dots".to_owned();
+    snapshot.animations = false;
+    snapshot.vault_auto = true;
+    snapshot.rooms = vec![
+        engine::RoomView {
+            room_id: "harness-room".to_owned(),
+            display_name: "Fireflies".to_owned(),
+            initial: "F".to_owned(),
+            selected: true,
+            has_key: true,
+            preview: "Meet at the usual channel after dark.".to_owned(),
+            time_label: "00:00".to_owned(),
+            latest_ts: 1,
+            unread: 0,
+            member_count: 2,
+        },
+        engine::RoomView {
+            room_id: "harness-night".to_owned(),
+            display_name: "Night Shift".to_owned(),
+            initial: "N".to_owned(),
+            selected: false,
+            has_key: true,
+            preview: String::new(),
+            time_label: String::new(),
+            latest_ts: 0,
+            unread: 0,
+            member_count: 2,
+        },
+    ];
+    let message = |eid: &str, author: &str, author_id: &str, body: &str, mine: bool, clock: &str| {
+        engine::MessageView {
+            eid: eid.to_owned(),
+            author: author.to_owned(),
+            author_id: author_id.to_owned(),
+            author_initial: author.chars().next().unwrap_or('?').to_string(),
+            body: body.to_owned(),
+            clock: clock.to_owned(),
+            mine,
+            committed: true,
+            status: if mine { "sent".to_owned() } else { String::new() },
+            day_label: "2026-12-01".to_owned(),
+            new_day: eid == "m1",
+            grouped: false,
+            edited: false,
+            reactions: if eid == "m2" {
+                vec![engine::ReactionView {
+                    emoji: "👍".to_owned(),
+                    count: 2,
+                    mine: false,
+                }]
+            } else {
+                Vec::new()
+            },
+            attachment_hash: String::new(),
+            attachment_name: String::new(),
+            attachment_mime: String::new(),
+            attachment_size: String::new(),
+        }
+    };
+    snapshot.messages = vec![
+        message("m1", "Bob", &avatar_b, "The signal is clean tonight.", false, "00:00"),
+        message("m2", "Bob", &avatar_b, "Relay hops look stable from here.", false, "00:01"),
+        message("m3", "Alice", &avatar_a, "This message is mine so I can edit it.", true, "00:02"),
+    ];
+    apply_snapshot(&ui, &mut state, snapshot);
+
+    let categories = emoji_data::CATEGORIES
+        .iter()
+        .map(|category| EmojiCategoryRow {
+            id: category.id.into(),
+            title: category.title.into(),
+            glyph: category.glyph.into(),
+        })
+        .collect::<Vec<_>>();
+    ui.set_emoji_categories(ModelRc::new(VecModel::from(categories)));
+    ui.set_emoji_results(ModelRc::new(VecModel::from(
+        emoji_data::search("smileys", "")
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    )));
+    Ok(ui)
+}
+
 pub fn run(data_dir: PathBuf) -> Result<()> {
     let (command_tx, update_rx) = start_engine(data_dir)?;
     run_ui(command_tx, update_rx)

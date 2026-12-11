@@ -9,3 +9,5 @@ __pycache__/
 
 /web/e2e/artifacts/
 /web/dist-visual/
+
+/spike/**/target/

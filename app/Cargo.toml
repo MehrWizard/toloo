@@ -5,6 +5,10 @@ edition = "2021"
 description = "Toloo application — Slint UI over the native Rust engine"
 publish = false
 
+[features]
+# Enable Slint debug info and the deterministic uiprobe fixture window.
+ui-harness = []
+
 [lib]
 name = "toloo_app"
 path = "src/lib.rs"
@@ -18,7 +22,7 @@ path = "src/main.rs"
 toloo-core = { path = "../core", features = ["fixtures"] }
 
 [build-dependencies]
-slint-build = "1.18.0"
+slint-build = "=1.18.1"
 
 [dependencies]
 toloo-lib = { path = "../lib", default-features = false, features = ["tls", "argon2"] }
@@ -31,7 +35,7 @@ fs2 = "0.4"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = "3"
 rfd = "0.18"
-slint = { version = "1.18.0", default-features = false, features = [
+slint = { version = "=1.18.1", default-features = false, features = [
     "std",
     "compat-1-2",
     "backend-winit",
@@ -42,7 +46,7 @@ slint = { version = "1.18.0", default-features = false, features = [
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
-slint = { version = "1.18.0", default-features = false, features = [
+slint = { version = "=1.18.1", default-features = false, features = [
     "std",
     "compat-1-2",
     "backend-android-activity-06",

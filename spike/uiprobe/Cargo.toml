@@ -1,0 +1,17 @@
+[package]
+name = "toloo-uiprobe-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Detached from the main workspace so uiprobe's exact Slint pin and dev-only
+# dependencies cannot affect production or the Android --locked build.
+[workspace]
+
+[dev-dependencies]
+toloo-app = { path = "../../app", features = ["ui-harness"] }
+uiprobe = "=0.18.8"
+
+[[test]]
+name = "ui"
+harness = false
